@@ -1,0 +1,228 @@
+import { stat, readFile } from "node:fs/promises"
+import { join } from "node:path"
+import http from "node:http"
+import { gzip } from "node:zlib"
+import { promisify } from "node:util"
+
+/**
+ * Serves the web board from the port the OpenCode server already listens on, under /api/board, with OpenCode's own
+ * authentication.
+ *
+ * OpenCode gives a plugin no way to add HTTP routes, but a server plugin runs inside the server process, whose
+ * listener is a node:http server. This wraps `http.Server.prototype.emit` once, answers "request" events for
+ * /api/board itself, and hands every other request to the original listener untouched. OpenCode's own auth only guards
+ * its API routes, so a request for anything but the public page is let through only when the server accepts the same
+ * credentials for GET /api/info: the plugin forwards the Authorization header, the `auth_token` query value and the
+ * session cookie, and never sees the password. The page itself (shell, script, wasm) carries no data and is served
+ * without a sign-in; it signs in over OpenCode's API, with the cookie or one in-page password prompt.
+ *
+ * The wrapper is installed once per process and survives plugin reloads: every load registers its handler and the
+ * newest one answers. Disposing the last handler turns /api/board back into an ordinary (unrouted) path.
+ */
+
+const STATE = Symbol.for("the-board.http-route")
+
+type Handler = (request: http.IncomingMessage, response: http.ServerResponse) => boolean
+
+interface State {
+  handlers: Map<object, Handler>
+  current: Handler | undefined
+}
+
+export interface BoardRouteOptions {
+  /** The folder with bundle.js and opentui.wasm (see scripts/build-web.sh). */
+  dir: string
+  /**
+   * The path the board lives under. Defaults to /api/board, and it has to stay under /api: OpenCode's web app installs
+   * a service worker that answers every page navigation with its own app shell, except paths under /api, /auth and
+   * /_assets. A browser that has opened the app once never sends another path to the server (the app then shows
+   * "Unrecognised route!").
+   */
+  prefix?: string
+  /** Other paths that redirect to the board, for browsers that reach the server. Defaults to /board. */
+  aliases?: string[]
+}
+
+/**
+ * The only files the route serves, by name. Nothing is looked up from the request path. `open` files are the page
+ * itself: code and no data, like OpenCode's own app shell, which it also serves to anyone. They are served without a
+ * sign-in because a signed-in browser tab need not send credentials with a page load (OpenCode's web app keeps a
+ * password or `auth_token` in memory and sends it from JavaScript), and a refusal would show the browser's own
+ * username and password dialog. Everything the page reads goes through OpenCode's API, which checks credentials.
+ */
+const FILES: Record<string, { type: string; compress: boolean; open: boolean }> = {
+  "bundle.js": { type: "text/javascript; charset=utf-8", compress: true, open: true },
+  "bundle.js.map": { type: "application/json; charset=utf-8", compress: true, open: false },
+  "opentui.wasm": { type: "application/wasm", compress: true, open: true },
+}
+
+const compress = promisify(gzip)
+
+const SECURITY_HEADERS = {
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "same-origin",
+  "x-frame-options": "DENY",
+}
+
+export function boardPage(base: string) {
+  return (
+    `<!doctype html><meta charset="utf-8"><title>The Board</title>` +
+    `<body data-board-base="${base}" style="margin:0;background:#0a0a0a;overflow:hidden">` +
+    `<div id="terminal" style="position:fixed;inset:0"></div>` +
+    `<pre id="result" style="position:fixed;left:8px;bottom:4px;margin:0;color:#888;font:12px monospace">loading</pre>` +
+    `<script type="module" src="${base}bundle.js"></script>`
+  )
+}
+
+/** The address a request arrived on, so the check reaches the listener even when it is not bound to loopback. */
+function localOrigin(request: http.IncomingMessage) {
+  const port = request.socket.localPort
+  let address = request.socket.localAddress ?? "127.0.0.1"
+  address = address.replace(/^::ffff:/, "")
+  if (address === "::" || address === "0.0.0.0" || address === "") address = "127.0.0.1"
+  if (address.includes(":")) address = `[${address}]`
+  return `http://${address}:${port}`
+}
+
+/** True when the OpenCode server itself accepts the request's credentials. */
+export async function isAuthorized(request: http.IncomingMessage, send: typeof fetch = fetch) {
+  const url = new URL(request.url ?? "/", "http://localhost")
+  const headers: Record<string, string> = {}
+  if (request.headers.host) headers.host = request.headers.host
+  for (const name of ["authorization", "cookie", "origin", "sec-fetch-mode"] as const) {
+    const value = request.headers[name]
+    if (typeof value === "string") headers[name] = value
+  }
+  const token = url.searchParams.get("auth_token")
+  const target = `${localOrigin(request)}/api/info${token ? `?auth_token=${encodeURIComponent(token)}` : ""}`
+  const response = await send(target, { headers, signal: AbortSignal.timeout(5000) }).catch(() => undefined)
+  // A body is never read; release the connection.
+  void response?.body?.cancel().catch(() => undefined)
+  return response?.status === 200
+}
+
+interface Cached {
+  mtimeMs: number
+  size: number
+  raw: Buffer
+  gzip?: Buffer
+}
+
+function createHandler(options: BoardRouteOptions): Handler {
+  const prefix = (options.prefix ?? "/api/board").replace(/\/+$/, "")
+  const base = `${prefix}/`
+  const aliases = (options.aliases ?? ["/board"]).map((alias) => alias.replace(/\/+$/, ""))
+  const cache = new Map<string, Cached>()
+
+  const send = (
+    response: http.ServerResponse,
+    status: number,
+    headers: Record<string, string | number>,
+    body?: string | Buffer,
+  ) => {
+    if (response.headersSent) return response.end()
+    response.writeHead(status, { ...SECURITY_HEADERS, ...headers })
+    response.end(body)
+  }
+
+  const file = async (request: http.IncomingMessage, response: http.ServerResponse, name: string) => {
+    const meta = FILES[name]!
+    const path = join(options.dir, name)
+    const info = await stat(path).catch(() => undefined)
+    if (!info?.isFile()) return send(response, 404, { "content-type": "text/plain", "cache-control": "no-store" }, "not found\n")
+    let entry = cache.get(name)
+    if (!entry || entry.mtimeMs !== info.mtimeMs || entry.size !== info.size) {
+      entry = { mtimeMs: info.mtimeMs, size: info.size, raw: await readFile(path) }
+      cache.set(name, entry)
+    }
+    const etag = `W/"${entry.size}-${Math.round(entry.mtimeMs)}"`
+    // The files change whenever the board is rebuilt, so ask the browser to check each time; the ETag keeps that cheap.
+    const headers: Record<string, string | number> = { "content-type": meta.type, "cache-control": "no-cache", etag, vary: "accept-encoding" }
+    if (request.headers["if-none-match"] === etag) return send(response, 304, headers)
+    let body = entry.raw
+    if (meta.compress && /\bgzip\b/.test(String(request.headers["accept-encoding"] ?? ""))) {
+      entry.gzip ??= await compress(entry.raw)
+      body = entry.gzip
+      headers["content-encoding"] = "gzip"
+    }
+    headers["content-length"] = body.length
+    return send(response, 200, headers, request.method === "HEAD" ? undefined : body)
+  }
+
+  const answer = async (request: http.IncomingMessage, response: http.ServerResponse, pathname: string) => {
+    if (request.method !== "GET" && request.method !== "HEAD") return send(response, 405, { allow: "GET, HEAD", "content-type": "text/plain" }, "method not allowed\n")
+    const name = pathname.slice(base.length)
+    const open = name === "" || name === "index.html" || (Object.hasOwn(FILES, name) && FILES[name]!.open)
+    // The page signs in by itself (see boardPage), so a refusal never carries the Basic challenge: that would only
+    // make the browser show its own dialog. Anything not part of the public page needs OpenCode's credentials.
+    if (!open && !(await isAuthorized(request))) {
+      return send(response, 401, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" }, "Authentication required\n")
+    }
+    if (name === "" || name === "index.html") {
+      const body = boardPage(base)
+      return send(response, 200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-length": Buffer.byteLength(body) }, request.method === "HEAD" ? undefined : body)
+    }
+    if (Object.hasOwn(FILES, name)) return file(request, response, name)
+    return send(response, 404, { "content-type": "text/plain", "cache-control": "no-store" }, "not found\n")
+  }
+
+  return (request, response) => {
+    let url: URL
+    try {
+      url = new URL(request.url ?? "/", "http://localhost")
+    } catch {
+      return false
+    }
+    const pathname = url.pathname
+    if (pathname === prefix) {
+      // Relative file names in the page need the trailing slash. A redirect reveals nothing, so it needs no sign-in.
+      send(response, 308, { location: base + url.search, "content-type": "text/plain", "cache-control": "no-store" }, "")
+      return true
+    }
+    // A browser the service worker does not control lands here: send it to the board's real address.
+    if (aliases.some((alias) => pathname === alias || pathname.startsWith(alias + "/"))) {
+      send(response, 308, { location: base + url.search, "content-type": "text/plain", "cache-control": "no-store" }, "")
+      return true
+    }
+    if (!pathname.startsWith(base)) return false
+    void answer(request, response, pathname).catch((error) => {
+      console.error("the-board: board request failed:", error instanceof Error ? error.message : error)
+      send(response, 500, { "content-type": "text/plain", "cache-control": "no-store" }, "internal error\n")
+    })
+    return true
+  }
+}
+
+/** Installs the /board route on the server's listener. Returns a function that removes this registration. */
+export function installBoardRoute(options: BoardRouteOptions) {
+  const globals = globalThis as unknown as Record<symbol, State | undefined>
+  let state = globals[STATE]
+  if (!state) {
+    const created: State = { handlers: new Map(), current: undefined }
+    state = created
+    globals[STATE] = created
+    const proto = http.Server.prototype as unknown as { emit: (...args: unknown[]) => boolean }
+    const original = proto.emit
+    proto.emit = function (this: unknown, event: unknown, request: unknown, response: unknown, ...rest: unknown[]) {
+      if (event === "request") {
+        try {
+          if (created.current?.(request as http.IncomingMessage, response as http.ServerResponse)) return true
+        } catch (error) {
+          // This wrapper sits in front of every request the server gets: a fault here must never stop OpenCode's own routes.
+          console.error("the-board: board route failed:", error instanceof Error ? error.message : error)
+        }
+      }
+      return original.call(this, event, request, response, ...rest)
+    }
+  }
+  const owner = {}
+  const registered = state
+  registered.handlers.set(owner, createHandler(options))
+  registered.current = [...registered.handlers.values()].at(-1)
+  return {
+    dispose() {
+      registered.handlers.delete(owner)
+      registered.current = [...registered.handlers.values()].at(-1)
+    },
+  }
+}

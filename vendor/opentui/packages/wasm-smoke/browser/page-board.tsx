@@ -1,0 +1,140 @@
+/** @jsxImportSource @opentui/solid */
+// The real board view (the-board/src/view/Board.tsx) in a browser tab: opentui.wasm draws, ghostty-web displays.
+import { init, Terminal } from "ghostty-web"
+import { fitTerminal } from "./fit.ts"
+import { patchCellGlyphs } from "./cell-glyphs.ts"
+import { alignRenderer } from "./pixel-grid.ts"
+import { createGhosttyStreams } from "./ghostty-streams.ts"
+import { forwardMouse } from "./ghostty-mouse.ts"
+import { createStubApi } from "./board-stub.ts"
+import { createHttpApi } from "../../../../../src/web/api.ts"
+import { sessionUrl } from "../../../../../src/web/session-url.ts"
+import { askForPassword, signInQuietly } from "./board-signin.ts"
+
+const status = document.getElementById("result")!
+const step = (name: string) => (status.textContent = "step: " + name)
+try {
+  step("ghostty")
+  await init()
+  const terminal = new Terminal({ cols: 90, rows: 32, fontSize: 13, theme: { background: "#0a0a0a", foreground: "#eeeeee" } })
+  terminal.open(document.getElementById("terminal")!)
+  // Fill the window with whole cells and keep doing so as it resizes. ghostty-web's FitAddon reserves room for a
+  // scrollbar this page never shows, which left a strip beside the grid; see browser/fit.ts.
+  const fit = fitTerminal(terminal as any, document.getElementById("terminal")!)
+  // ghostty-web paints each cell as text, so "█" and the line characters stop short of the cell edges: a scrollbar
+  // thumb shows seams and rules look dashed. Draw them as exact rectangles instead (browser/cell-glyphs.ts).
+  patchCellGlyphs((terminal as any).renderer)
+  // Cells that are a whole number of device pixels, so rows never blend into each other at 1.25x or 1.5x, and the
+  // grid follows browser zoom or a move to another screen (browser/pixel-grid.ts).
+  const pixelGrid = alignRenderer((terminal as any).renderer, { onChange: () => fit.apply() })
+  fit.apply()
+  step("core")
+  const core = await import("@opentui/core")
+  const { render } = await import("@opentui/solid")
+  const { createWebHost } = await import("../../../../../src/web/host.tsx")
+  const streams = createGhosttyStreams(terminal as any)
+  const reports: string[] = []
+  ;(globalThis as any).__mouseReports = reports
+  forwardMouse(terminal as any, (report) => {
+    reports.push(JSON.stringify(report))
+    streams.inject(report)
+  })
+  const renderer = await core.createCliRenderer({
+    stdin: streams.stdin,
+    stdout: streams.stdout,
+    width: terminal.cols,
+    height: terminal.rows,
+    exitOnCtrlC: false,
+    exitSignals: [],
+    consoleMode: "disabled",
+    targetFps: 30,
+    remote: true,
+    externalOutputMode: "passthrough",
+  })
+  // The page server holds the OpenCode password behind a session cookie and adds the Authorization header itself,
+  // so the page calls its own origin without a password. ?server= is only for a page opened against an OpenCode
+  // server directly, and ?sample=1 shows sample data with no server at all.
+  // Served by the board plugin on OpenCode's own port, the page lives under a prefix (data-board-base="/board/") and
+  // calls OpenCode's API directly with OpenCode's own sign-in. Served by browser/serve.ts it lives at the root and
+  // uses that server's login form and proxy.
+  const base = document.body.dataset.boardBase
+  const query = new URLSearchParams(location.search)
+  // On OpenCode's own port the page is public and signs in over the API: with the session cookie when the browser
+  // has one, else with one password form (see browser/board-signin.ts).
+  let pagePassword: string | undefined
+  if (base && !query.get("sample")) {
+    const quiet = await signInQuietly()
+    const signedIn = quiet ?? (await askForPassword())
+    pagePassword = signedIn.password
+  }
+  const direct = query.get("server")
+  const live = query.get("sample") ? null : (direct ?? location.origin)
+  // OpenTUI learns about size changes from SIGWINCH on the real stdout only, so hand it each new size.
+  terminal.onResize(({ cols, rows }) => renderer.resize(cols, rows))
+  const stub = createStubApi()
+  const remembered = live ? localStorage.getItem("the-board.directory") : null
+  // With nothing remembered and no ?directory=, open the most recently active project (see below).
+  let initialDirectory = remembered ?? query.get("directory") ?? "/"
+  const api = live
+    ? createHttpApi({
+        baseUrl: live,
+        password: direct ? (query.get("password") ?? "") : pagePassword,
+        directory: initialDirectory,
+        // A 401 means the session ended (timeout, restart, or a changed password): back to the sign-in form.
+        onSignedOut: () => (base ? location.reload() : location.assign("/login")),
+      })
+    : stub.api
+  const httpApi = live ? (api as ReturnType<typeof createHttpApi>) : undefined
+  if (httpApi && !remembered && !query.get("directory")) {
+    const projects = await httpApi.projects().catch(() => [])
+    if (projects[0]) {
+      initialDirectory = projects[0].directory
+      httpApi.setDirectory(initialDirectory)
+    }
+  }
+  const web = createWebHost({
+    api,
+    renderer,
+    directory: live ? initialDirectory : undefined,
+    projects: httpApi ? () => httpApi.projects() : undefined,
+    // Only a page that signed in through the login form has a session to end.
+    // On OpenCode's own port the sign-in belongs to OpenCode (a pairing cookie or the browser's saved credentials), which a page cannot end.
+    onSignOut: live && !direct && !base ? () => void fetch("/logout", { method: "POST", credentials: "same-origin" }).finally(() => location.assign("/login")) : undefined,
+    onDirectory: (directory) => {
+      // The API reads the directory at each call, so switching is one assignment plus a reload of the view.
+      httpApi?.setDirectory(directory)
+      localStorage.setItem("the-board.directory", directory)
+    },
+    // On OpenCode's own port its web app is on this origin, so a session opens there, in a new tab. The page server
+    // on a port of its own has no app beside it.
+    sessionUrl: base ? (sessionID: string) => sessionUrl(location.origin, sessionID) : undefined,
+    // Open links in a new tab, as a link on a web page would.
+    openUrl: (url) => {
+      ;((globalThis as any).__opened ??= []).push(url)
+      window.open(url, "_blank", "noopener")
+    },
+  })
+  step("render")
+  await render(() => <web.App />, renderer)
+  const g = globalThis as any
+  g.__stub = stub
+  g.__renderer = renderer
+  g.__terminal = terminal
+  g.__fit = fit
+  g.__pixelGrid = pixelGrid
+  g.__host = web.host
+  g.__web = web
+  g.__readScreen = () => {
+    const lines: string[] = []
+    for (let row = 0; row < terminal.rows; row++) lines.push(terminal.buffer.active.getLine(row)?.translateToString(true) ?? "")
+    return lines.join("\n")
+  }
+  await new Promise((resolve) => setTimeout(resolve, 600))
+  status.textContent = "OK"
+  status.style.display = "none"
+  // The title is the page's real name (set in its HTML). The test runner reads this attribute instead.
+  document.body.dataset.state = "done-ok"
+} catch (error) {
+  status.textContent = "ERROR\n" + (error instanceof Error ? (error.stack ?? error.message) : String(error))
+  document.body.dataset.state = "done-error"
+}

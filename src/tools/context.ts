@@ -1,0 +1,47 @@
+import type { Plugin } from "@opencode/plugin"
+import type { NameStore } from "../names.js"
+import type { CommandQueue, QueueOptions } from "../queue.js"
+import type { QuestionStore } from "../questions.js"
+import type { BoardStore } from "../store.js"
+import type { TaskStore } from "../tasks.js"
+
+type Setup = NonNullable<Parameters<typeof Plugin.define>[0]["setup"]>
+export type PluginContext = Parameters<Setup>[0]
+export type Editor = Parameters<Parameters<PluginContext["tool"]["transform"]>[0]>[0]
+
+export type BoardOptions = Partial<QueueOptions> & {
+  /** Run queued commands inside a per-project Nix environment when one exists. Default true. */
+  nix?: boolean
+  /** Where the per-project Nix files live: `<dir>/<project folder name>.nix`. Default `~/environments`. */
+  nixEnvDir?: string
+  /** Add the board rules (AGENTS.md) to the system prompt. Default true. */
+  context?: boolean
+  /** Serve the web board on the OpenCode server's port. Default true. */
+  web?: boolean
+  /** Comment posted on a new PR to ask for a review; `false` posts none. Default asks @claude. */
+  reviewRequest?: string | false
+}
+
+export type Services = {
+  ctx: PluginContext
+  options: BoardOptions
+  projectID: string
+  queue: CommandQueue
+  store: BoardStore
+  questions: QuestionStore
+  tasks: TaskStore
+  names: NameStore
+  envFile: string | undefined
+  notify: () => void
+  sessionInfo: (sessionID: string) => Promise<{ title?: string; directory?: string } | undefined>
+}
+
+export const text = (content: string) => ({ content })
+
+export const requireCapital = (what: string, value: string) => {
+  const first = value.trim()[0]
+  if (first && first !== first.toUpperCase())
+    throw new Error(`${what} must start with a capital letter, got "${value.trim()}". Call again with a capitalised ${what}.`)
+}
+
+export const urlProperty = { type: "string", description: "URL of the pull request." }

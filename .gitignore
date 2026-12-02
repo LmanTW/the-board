@@ -1,0 +1,12 @@
+node_modules
+dist
+*.tgz
+web/bundle.js.map
+
+# Zig build output (vendor/opentui, see VENDORED.md)
+.zig-cache
+zig-out
+zig-pkg
+/vendor/opentui/packages/native/zig-deps
+/vendor/opentui/packages/native/lib
+.zig-deps.*

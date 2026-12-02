@@ -1,0 +1,720 @@
+import { spawn } from "node:child_process"
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { join } from "node:path"
+import { fence, formatWake } from "./format.js"
+import { bootId, freeMemoryMb, isAlive, lastCheck, readExit, readProc, readTail, sessionUsage, systemUsage } from "./proc.js"
+
+export { fence, formatWake, freeMemoryMb, systemUsage }
+
+export type Weight = "light" | "heavy" | "watch"
+
+export type QueueOptions = {
+  capacity: number
+  lightCost: number
+  heavyCost: number
+  watchCost: number
+  minFreeMb: Record<Weight, number>
+  budgetMb: Record<Weight, number>
+  defaultTimeoutSec: number
+  maxTimeoutSec: number
+  maxWaitSec: number
+  maxLogMb: number
+  /** Messages for a session that arrive within this many milliseconds of each other are sent as one prompt. */
+  batchMs: number
+  logDir: string
+}
+
+export const DEFAULTS: QueueOptions = {
+  capacity: 3,
+  lightCost: 1,
+  heavyCost: 3,
+  watchCost: 0,
+  minFreeMb: { light: 1024, heavy: 6144, watch: 1024 },
+  budgetMb: { light: 2048, heavy: 8192, watch: 2048 },
+  defaultTimeoutSec: 1800,
+  maxTimeoutSec: 7200,
+  maxWaitSec: 3600,
+  maxLogMb: 512,
+  batchMs: 3000,
+  logDir: join(process.env.XDG_DATA_HOME ?? join(homedir(), ".local", "share"), "opencode", "command-queue"),
+}
+
+export type JobInfo = {
+  id: string
+  command: string
+  description: string
+  weight: Weight
+  cwd: string
+  sessionID: string
+  state: "queued" | "running"
+  queuedAt: number
+  startedAt: number | null
+  attempts: number
+  restored: boolean
+  paused: boolean
+  peakMb: number
+  budgetMb: number
+}
+
+export type JobResult = {
+  id: string
+  exitCode: number | null
+  timedOut: boolean
+  cancelled: boolean
+  outputLimit: boolean
+  overBudget: boolean
+  weight: Weight
+  peakMb: number
+  budgetMb: number
+  lost: boolean
+  restored: boolean
+  waitedMs: number
+  ranMs: number
+  logFile: string
+  tail: string
+}
+
+export type Recent = {
+  id: string
+  description: string
+  weight: Weight
+  exitCode: number | null
+  timedOut: boolean
+  cancelled: boolean
+  ranMs: number
+  logFile: string
+  finishedAt: number
+  peakMb: number
+  overBudget: boolean
+  projectID?: string
+  sessionID?: string
+}
+
+export type Wake = (sessionID: string, text: string) => Promise<void>
+
+export type JobTag = { kind: string; url: string; watch?: string }
+
+export type Finisher = (
+  job: { id: string; tag: JobTag; cwd: string; sessionID: string; projectID: string },
+  result: JobResult,
+) => void | string | null | Promise<void | string | null>
+
+export type RunInput = {
+  tag?: JobTag
+  command: string
+  wrapped: string
+  description: string
+  weight: Weight
+  cwd: string
+  sessionID: string
+  projectID: string
+  timeoutSec?: number
+  pauseAfterSec?: number
+}
+
+type Persisted = Omit<JobInfo, "budgetMb" | "paused"> & {
+  paused?: boolean
+  pauseAfterMs?: number
+  activeSince?: number | null
+  tag?: JobTag
+  projectID: string
+  wrapped: string
+  timeoutMs: number
+  pid: number | null
+  pidStart: string | null
+  logFile: string
+  exitFile: string
+}
+
+type Undelivered = {
+  id: string
+  projectID: string
+  sessionID: string
+  text: string
+  /** Not saved to disk: its owner sends it again after a restart. */
+  transient?: boolean
+  /** Runs once the message has been delivered. */
+  done?: () => void | Promise<void>
+}
+type Reason = "timeout" | "cancel" | "output" | "budget"
+
+const RECENT_LIMIT = 50
+const MAX_ATTEMPTS = 2
+const KILL_GRACE_MS = 5000
+const FLUSH_EVERY_MS = 15_000
+const LOG_KEEP_MS = 7 * 24 * 60 * 60 * 1000
+const NIX_PATHS = [join(homedir(), ".nix-profile", "bin"), "/nix/var/nix/profiles/default/bin"]
+
+export function quote(value: string) {
+  return `'${value.replaceAll("'", `'\\''`)}'`
+}
+
+export function loopScript(command: string, intervalSec: number) {
+  const interval = Math.max(1, Math.round(intervalSec))
+  return `while true; do echo "--- check at $(date +%T) ---"; (\n${command}\n); rc=$?; [ $rc -eq 1 ] || exit $rc; sleep ${interval}; done`
+}
+
+export class CommandQueue {
+  options: QueueOptions
+  listeners = new Set<() => void>()
+  private jobs: Persisted[] = []
+  private recent: Recent[] = []
+  private undelivered: Undelivered[] = []
+  private wakers = new Map<string, Wake>()
+  private killed = new Map<string, Reason>()
+  private inflight = new Set<string>()
+  private finishers = new Map<string, Finisher>()
+  private counter = 0
+  private timer: ReturnType<typeof setInterval> | undefined
+  private lastFlush = 0
+  private flushTimer: ReturnType<typeof setTimeout> | undefined
+
+  constructor(options: Partial<QueueOptions> = {}) {
+    this.options = { ...DEFAULTS, ...options, minFreeMb: { ...DEFAULTS.minFreeMb, ...options.minFreeMb },
+      budgetMb: { ...DEFAULTS.budgetMb, ...options.budgetMb },
+    }
+    this.load()
+    this.ensureTimer()
+  }
+
+  configure(options: Partial<QueueOptions>) {
+    this.options = { ...this.options, ...options, minFreeMb: { ...this.options.minFreeMb, ...options.minFreeMb },
+      budgetMb: { ...this.options.budgetMb, ...options.budgetMb },
+    }
+  }
+
+  private get stateFile() {
+    return join(this.options.logDir, "state.json")
+  }
+
+  private load() {
+    mkdirSync(this.options.logDir, { recursive: true })
+    try {
+      const state = JSON.parse(readFileSync(this.stateFile, "utf8"))
+      this.counter = state.counter ?? 0
+      this.jobs = (state.jobs ?? []).map((job: Persisted) => ({ ...job, peakMb: job.peakMb ?? 0, restored: true }))
+      this.recent = (state.recent ?? []).map((r: Recent) => ({ ...r, peakMb: r.peakMb ?? 0, overBudget: r.overBudget ?? false }))
+      this.undelivered = state.undelivered ?? []
+      if (state.boot && state.boot !== bootId()) this.afterReboot()
+    } catch {}
+    this.prune()
+  }
+
+  private afterReboot() {
+    for (const job of this.jobs) {
+      if (job.state !== "running") continue
+      job.pid = null
+      job.pidStart = null
+      job.attempts = MAX_ATTEMPTS
+    }
+  }
+
+  private prune() {
+    try {
+      const keep = new Set(this.jobs.flatMap((j) => [j.logFile, j.exitFile]))
+      for (const r of this.recent) keep.add(r.logFile)
+      const cutoff = Date.now() - LOG_KEEP_MS
+      for (const name of readdirSync(this.options.logDir)) {
+        if (name === "state.json") continue
+        const file = join(this.options.logDir, name)
+        if (!keep.has(file) && statSync(file).mtimeMs < cutoff) rmSync(file, { force: true })
+      }
+    } catch {}
+  }
+
+  private save() {
+    const tmp = `${this.stateFile}.tmp`
+    writeFileSync(
+      tmp,
+      JSON.stringify({ boot: bootId(), counter: this.counter, jobs: this.jobs, recent: this.recent, undelivered: this.undelivered.filter((u) => !u.transient) }),
+    )
+    renameSync(tmp, this.stateFile)
+  }
+
+  dispose() {
+    if (this.timer) clearInterval(this.timer)
+    this.timer = undefined
+    if (this.flushTimer) clearTimeout(this.flushTimer)
+    this.flushTimer = undefined
+    this.listeners.clear()
+    this.wakers.clear()
+    this.finishers.clear()
+  }
+
+  private emit() {
+    this.listeners.forEach((fn) => fn())
+  }
+
+  attach(projectID: string, wake: Wake) {
+    this.wakers.set(projectID, wake)
+    this.flush()
+    this.ensureTimer()
+    this.emit()
+    return () => {
+      if (this.wakers.get(projectID) === wake) this.wakers.delete(projectID)
+    }
+  }
+
+  snapshot(projectID?: string) {
+    const mine = <T extends { projectID?: string }>(item: T) => projectID === undefined || item.projectID === projectID
+    return {
+      capacity: this.options.capacity,
+      used: this.usedCost(),
+      freeMemoryMb: freeMemoryMb(),
+      ...systemUsage(),
+      recent: this.recent.filter(mine),
+      jobs: this.jobs.filter(mine).map(
+        (j): JobInfo => ({
+          id: j.id,
+          command: j.command,
+          description: j.description,
+          weight: j.weight,
+          cwd: j.cwd,
+          sessionID: j.sessionID,
+          state: j.state,
+          queuedAt: j.queuedAt,
+          startedAt: j.startedAt,
+          attempts: j.attempts,
+          restored: j.restored,
+          paused: j.paused === true,
+          peakMb: j.peakMb,
+          budgetMb: this.options.budgetMb[j.weight],
+        }),
+      ),
+    }
+  }
+
+  details(projectID: string, sessionID?: string) {
+    const now = Date.now()
+    return {
+      jobs: this.jobs
+        .filter((j) => j.projectID === projectID && (sessionID === undefined || j.sessionID === sessionID))
+        .map((j) => ({
+          id: j.id,
+          state: j.state,
+          weight: j.weight,
+          description: j.description,
+          cwd: j.cwd,
+          pausable: j.pauseAfterMs !== undefined,
+          paused: j.paused === true,
+          elapsedSec: Math.round((now - (j.startedAt ?? j.queuedAt)) / 1000),
+          timeoutLeftSec:
+            j.startedAt === null
+              ? null
+              : j.pauseAfterMs !== undefined
+                ? Math.max(0, Math.round(((j.activeSince ?? j.startedAt) + j.pauseAfterMs - now) / 1000))
+                : Math.max(0, Math.round((j.startedAt + j.timeoutMs - now) / 1000)),
+        })),
+      recent: this.recent
+        .filter((r) => r.projectID === projectID && (sessionID === undefined || r.sessionID === sessionID))
+        .slice(0, 5)
+        .map((r) => ({
+          id: r.id,
+          description: r.description,
+          exitCode: r.exitCode,
+          timedOut: r.timedOut,
+          cancelled: r.cancelled,
+          agoSec: Math.round((now - r.finishedAt) / 1000),
+        })),
+    }
+  }
+
+  private cost(weight: Weight) {
+    const cost =
+      weight === "heavy" ? this.options.heavyCost : weight === "watch" ? this.options.watchCost : this.options.lightCost
+    return Math.min(cost, this.options.capacity)
+  }
+
+  private usedCost() {
+    return this.jobs.filter((j) => j.state === "running").reduce((sum, j) => sum + this.cost(j.weight), 0)
+  }
+
+  /** Queues a job and returns its id at once. The result is delivered to the session as a message when it finishes. */
+  runInBackground(input: RunInput) {
+    const id = `q${++this.counter}`
+    const logFile = join(this.options.logDir, `${Date.now()}-${id}.log`)
+    const job: Persisted = {
+      id,
+      command: input.command,
+      wrapped: input.wrapped,
+      description: input.description,
+      weight: input.weight,
+      cwd: input.cwd,
+      sessionID: input.sessionID,
+      projectID: input.projectID,
+      state: "queued",
+      queuedAt: Date.now(),
+      startedAt: null,
+      attempts: 0,
+      restored: false,
+      tag: input.tag,
+      peakMb: 0,
+      timeoutMs: Math.min(input.timeoutSec ?? this.options.defaultTimeoutSec, this.options.maxTimeoutSec) * 1000,
+      pauseAfterMs: input.pauseAfterSec === undefined ? undefined : Math.max(1, input.pauseAfterSec) * 1000,
+      activeSince: null,
+      paused: false,
+      pid: null,
+      pidStart: null,
+      logFile,
+      exitFile: logFile.replace(/\.log$/, ".exit"),
+    }
+    this.jobs.push(job)
+    this.save()
+    this.emit()
+    this.pump()
+    this.ensureTimer()
+    return id
+  }
+
+  onFinish(projectID: string, finish: Finisher) {
+    this.finishers.set(projectID, finish)
+    return () => {
+      if (this.finishers.get(projectID) === finish) this.finishers.delete(projectID)
+    }
+  }
+
+  retry() {
+    this.flush()
+  }
+
+  watching(projectID: string) {
+    return this.jobs.filter((j) => j.projectID === projectID && j.tag).map((j) => j.tag as JobTag)
+  }
+
+  stopTagged(projectID: string, match: (tag: JobTag) => boolean) {
+    let stopped = 0
+    for (const job of [...this.jobs])
+      if (job.projectID === projectID && job.tag && match(job.tag) && this.stop(job.id, projectID) !== "unknown") stopped++
+    return stopped
+  }
+
+  stop(id: string, projectID: string): "dropped" | "killing" | "unknown" {
+    const job = this.jobs.find((j) => j.id === id && j.projectID === projectID)
+    if (!job) return "unknown"
+    if (job.state === "queued") {
+      this.drop(job, "cancelled while queued")
+      return "dropped"
+    }
+    this.killed.set(job.id, "cancel")
+    this.kill(job)
+    return "killing"
+  }
+
+  private signalGroup(job: Persisted, signal: NodeJS.Signals) {
+    if (job.pid === null || !isAlive(job)) return false
+    try {
+      process.kill(-job.pid, signal)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  private pause(job: Persisted) {
+    if (job.paused || !this.signalGroup(job, "SIGSTOP")) return
+    job.paused = true
+  }
+
+  activity() {
+    let resumed = 0
+    const now = Date.now()
+    for (const job of this.jobs) {
+      if (!job.paused) continue
+      this.signalGroup(job, "SIGCONT")
+      job.paused = false
+      job.activeSince = now
+      resumed++
+    }
+    if (resumed > 0) {
+      this.save()
+      this.emit()
+    }
+    return resumed
+  }
+
+  private kill(job: Persisted) {
+    const pid = job.pid
+    if (pid === null) return
+    if (job.paused) {
+      this.signalGroup(job, "SIGCONT")
+      job.paused = false
+    }
+    if (isAlive(job)) {
+      try {
+        process.kill(-pid, "SIGTERM")
+      } catch {}
+    }
+    setTimeout(() => this.reap(pid), KILL_GRACE_MS).unref()
+  }
+
+  private reap(pid: number) {
+    try {
+      process.kill(-pid, "SIGKILL")
+    } catch {}
+    for (const member of sessionUsage(pid).pids) {
+      try {
+        process.kill(member, "SIGKILL")
+      } catch {}
+    }
+  }
+
+  private canStart(job: Persisted) {
+    if (this.usedCost() + this.cost(job.weight) > this.options.capacity) return false
+    return freeMemoryMb() >= this.options.minFreeMb[job.weight]
+  }
+
+  private pump() {
+    for (;;) {
+      const watcher = this.jobs.find((j) => j.state === "queued" && j.weight === "watch" && this.canStart(j))
+      if (watcher) {
+        this.start(watcher)
+        continue
+      }
+      const head = this.jobs.find((j) => j.state === "queued" && j.weight !== "watch")
+      if (!head || !this.canStart(head)) break
+      this.start(head)
+    }
+  }
+
+  private start(job: Persisted) {
+    mkdirSync(this.options.logDir, { recursive: true })
+    rmSync(job.exitFile, { force: true })
+    const child = spawn(
+      "nice",
+      ["-n", "10", "bash", "-c", 'bash -c "$1" >>"$2" 2>&1 </dev/null; echo $? >"$3"', "_", job.wrapped, job.logFile, job.exitFile],
+      {
+        cwd: job.cwd,
+        detached: true,
+        stdio: "ignore",
+        env: {
+          ...process.env,
+          CI: "1",
+          TERM: "dumb",
+          PATH: [...NIX_PATHS, process.env.PATH ?? ""].join(":"),
+          NIX_CONFIG: [process.env.NIX_CONFIG, "extra-experimental-features = nix-command flakes"].filter(Boolean).join("\n"),
+        },
+      },
+    )
+    child.on("error", (error) => {
+      appendFileSync(job.logFile, `could not start: ${error.message}\n`)
+      writeFileSync(job.exitFile, "127\n")
+    })
+    child.unref()
+    job.state = "running"
+    job.startedAt = Date.now()
+    job.activeSince = job.startedAt
+    job.paused = false
+    job.attempts += 1
+    job.pid = child.pid ?? null
+    job.pidStart = job.pid === null ? null : (readProc(job.pid)?.start ?? null)
+    this.save()
+    this.emit()
+  }
+
+  private complete(job: Persisted, exitCode: number | null, lost = false) {
+    this.jobs = this.jobs.filter((j) => j !== job)
+    const reason = this.killed.get(job.id)
+    this.killed.delete(job.id)
+    const now = Date.now()
+    const startedAt = job.startedAt ?? now
+    const result: JobResult = {
+      id: job.id,
+      exitCode,
+      timedOut: reason === "timeout",
+      cancelled: reason === "cancel",
+      outputLimit: reason === "output",
+      overBudget: reason === "budget",
+      weight: job.weight,
+      peakMb: job.peakMb,
+      budgetMb: this.options.budgetMb[job.weight],
+      lost,
+      restored: job.restored,
+      waitedMs: startedAt - job.queuedAt,
+      ranMs: now - startedAt,
+      logFile: job.logFile,
+      tail: lastCheck(readTail(job.logFile)),
+    }
+    this.recent = [
+      {
+        id: job.id,
+        description: job.description,
+        weight: job.weight,
+        exitCode,
+        timedOut: result.timedOut,
+        cancelled: result.cancelled,
+        ranMs: result.ranMs,
+        logFile: job.logFile,
+        finishedAt: now,
+        peakMb: job.peakMb,
+        overBudget: result.overBudget,
+        projectID: job.projectID,
+        sessionID: job.sessionID,
+      },
+      ...this.recent,
+    ].filter((r, i, all) => all.slice(0, i).filter((o) => o.projectID === r.projectID).length < RECENT_LIMIT)
+    const finish = job.tag ? this.finishers.get(job.projectID) : undefined
+    if (finish && job.tag) {
+      const tag = job.tag
+      const fallback = formatWake(job, result)
+      this.save()
+      void Promise.resolve()
+        .then(() => finish({ id: job.id, tag, cwd: job.cwd, sessionID: job.sessionID, projectID: job.projectID }, result))
+        .then((message) => (message === null ? null : message || fallback))
+        .catch(() => fallback)
+        .then((message) => {
+          if (message !== null) this.notify(job, message)
+        })
+    } else {
+      this.notify(job, formatWake(job, result))
+    }
+    this.emit()
+    this.pump()
+  }
+
+  private drop(job: Persisted, reason: string) {
+    this.jobs = this.jobs.filter((j) => j !== job)
+    this.notify(
+      job,
+      ["# Queued Command Dropped", `Your queued command "${job.description}" (${job.id}) was dropped: ${reason}.`, fence(job.command, "sh")].join("\n\n"),
+    )
+    this.emit()
+  }
+
+  private notify(job: Persisted, text: string) {
+    if (this.undelivered.some((u) => u.id === job.id)) return
+    this.undelivered.push({ id: job.id, projectID: job.projectID, sessionID: job.sessionID, text })
+    this.save()
+    this.scheduleFlush()
+  }
+
+  /**
+   * Queues a message for a session that is not the result of a job, such as the answer to a question. It is merged
+   * with whatever else waits for that session. It is not saved: whoever owns it sends it again after a restart.
+   */
+  deliverLater(item: { id: string; projectID: string; sessionID: string; text: string; done?: () => void | Promise<void> }) {
+    if (this.undelivered.some((u) => u.id === item.id)) return
+    this.undelivered.push({ ...item, transient: true })
+    this.ensureTimer()
+    this.scheduleFlush()
+  }
+
+  // Messages that arrive within `batchMs` of the first one go to the session as one prompt, not one prompt each.
+  private scheduleFlush() {
+    if (this.flushTimer) return
+    this.flushTimer = setTimeout(() => this.flush(), this.options.batchMs)
+    this.flushTimer.unref?.()
+  }
+
+  private flush() {
+    if (this.flushTimer) clearTimeout(this.flushTimer)
+    this.flushTimer = undefined
+    this.lastFlush = Date.now()
+    const groups = new Map<string, Undelivered[]>()
+    for (const item of this.undelivered) {
+      const key = `${item.projectID}|${item.sessionID}`
+      groups.set(key, [...(groups.get(key) ?? []), item])
+    }
+    for (const [key, items] of groups) {
+      const wake = this.wakers.get(items[0].projectID)
+      if (!wake || this.inflight.has(key)) continue
+      this.inflight.add(key)
+      const sent = new Set(items)
+      wake(items[0].sessionID, items.map((item) => item.text).join("\n\n---\n\n"))
+        .then(async () => {
+          this.undelivered = this.undelivered.filter((u) => !sent.has(u))
+          this.save()
+          for (const item of items) await Promise.resolve(item.done?.()).catch(() => {})
+          if (this.undelivered.some((u) => `${u.projectID}|${u.sessionID}` === key)) this.scheduleFlush()
+        })
+        .catch(() => {})
+        .finally(() => this.inflight.delete(key))
+    }
+  }
+
+  private ensureTimer() {
+    if (this.timer || (this.jobs.length === 0 && this.undelivered.length === 0)) return
+    this.timer = setInterval(() => this.tick(), 1000)
+    this.timer.unref?.()
+  }
+
+  private tick() {
+    const now = Date.now()
+    let changed = false
+    for (const job of [...this.jobs]) {
+      if (job.state === "queued") {
+        if (now - job.queuedAt > this.options.maxWaitSec * 1000) this.drop(job, `waited more than ${this.options.maxWaitSec}s in the queue`)
+        continue
+      }
+      const code = readExit(job.exitFile)
+      if (code !== undefined) {
+        this.complete(job, code)
+        continue
+      }
+      if (!isAlive(job)) {
+        if (this.killed.has(job.id)) this.complete(job, null)
+        else if (job.attempts < MAX_ATTEMPTS) {
+          job.state = "queued"
+          job.startedAt = null
+          job.pid = null
+          job.pidStart = null
+          job.restored = true
+          changed = true
+        } else this.complete(job, null, true)
+        continue
+      }
+      if (this.killed.has(job.id) || job.paused) continue
+      if (job.pauseAfterMs !== undefined && now > (job.activeSince ?? job.startedAt ?? now) + job.pauseAfterMs) {
+        this.pause(job)
+        changed = true
+        continue
+      }
+      const usage = sessionUsage(job.pid as number)
+      if (usage.mb > job.peakMb) {
+        job.peakMb = usage.mb
+        changed = true
+      }
+      if (usage.mb > this.options.budgetMb[job.weight]) {
+        this.killed.set(job.id, "budget")
+        this.kill(job)
+      } else if (job.pauseAfterMs === undefined && job.startedAt !== null && now > job.startedAt + job.timeoutMs) {
+        this.killed.set(job.id, "timeout")
+        this.kill(job)
+      } else if (existsSync(job.logFile) && statSync(job.logFile).size > this.options.maxLogMb * 1024 * 1024) {
+        this.killed.set(job.id, "output")
+        this.kill(job)
+      }
+    }
+    if (changed) {
+      this.save()
+      this.emit()
+    }
+    this.pump()
+    if (this.undelivered.length > 0 && now - this.lastFlush > FLUSH_EVERY_MS) this.flush()
+    if (this.jobs.length === 0 && this.undelivered.length === 0 && this.timer) {
+      clearInterval(this.timer)
+      this.timer = undefined
+    }
+  }
+}
+
+export function queueSingleton(options: Partial<QueueOptions>) {
+  const key = Symbol.for("the-board.command-queue")
+  const holder = globalThis as unknown as Record<symbol, CommandQueue | undefined>
+  const existing = holder[key]
+  if (existing?.constructor === CommandQueue) {
+    existing.configure(options)
+    return existing
+  }
+  existing?.dispose?.()
+  return (holder[key] = new CommandQueue(options))
+}
+
+export const DEFAULT_ENV_DIR = join(homedir(), "environments")
+
+// Commands of a project run in `<dir>/<project folder name>.nix` when that file exists (see the `nixEnvDir` option).
+export function projectEnvFile(canonicalDir: string, dir = DEFAULT_ENV_DIR) {
+  const name = canonicalDir.split("/").filter(Boolean).pop() ?? ""
+  const file = join(dir, `${name}.nix`)
+  return existsSync(file) ? file : undefined
+}

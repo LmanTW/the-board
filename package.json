@@ -1,0 +1,56 @@
+{
+  "name": "opencode-the-board",
+  "version": "0.1.0",
+  "description": "An OpenCode plugin that gives coding agents a shared board: a roadmap, PR tracking with automatic review/CI/merge watchers, a human question inbox, and a memory-aware command queue.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./tui": "./src/tui.tsx",
+    "./rpc": "./src/rpc.ts"
+  },
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc --noEmit -p .",
+    "build:web": "sh scripts/build-web.sh"
+  },
+  "files": [
+    "src",
+    "web/bundle.js",
+    "web/opentui.wasm",
+    "AGENTS.md",
+    "CHANGELOG.md"
+  ],
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "agents",
+    "ai-agents",
+    "pull-requests",
+    "task-board",
+    "command-queue",
+    "tui"
+  ],
+  "author": "LmanTW",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LmanTW/the-board.git"
+  },
+  "homepage": "https://github.com/LmanTW/the-board#readme",
+  "bugs": {
+    "url": "https://github.com/LmanTW/the-board/issues"
+  },
+  "dependencies": {
+    "@opencode/plugin": "latest"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "solid-js": "^1.9.0",
+    "typescript": "^7.0.2"
+  },
+  "peerDependencies": {
+    "@opentui/core": ">=0.8.0",
+    "@opentui/solid": ">=0.8.0",
+    "solid-js": ">=1.9.0"
+  }
+}

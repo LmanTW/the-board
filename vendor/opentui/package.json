@@ -1,0 +1,13 @@
+{
+  "name": "@opentui/vendored",
+  "private": true,
+  "description": "The OpenTUI wasm fork that builds the-board's web bundle. See VENDORED.md.",
+  "packageManager": "bun@1.4.1",
+  "workspaces": [
+    "packages/core",
+    "packages/solid",
+    "packages/keymap",
+    "packages/react",
+    "packages/wasm-smoke"
+  ]
+}

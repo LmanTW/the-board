@@ -1,0 +1,70 @@
+# Configuration
+
+Options go in the plugin entry of `opencode.jsonc`. Every option is optional.
+
+```jsonc
+{
+  "plugins": [
+    {
+      "package": "opencode-the-board",
+      "options": {
+        "reviewRequest": false,
+        "capacity": 4,
+        "minFreeMb": { "heavy": 4096 }
+      }
+    }
+  ]
+}
+```
+
+## Board
+
+| Option          | Default                                         | Meaning                                                                                               |
+| --------------- | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `context`       | `true`                                          | Add the board rules ([`AGENTS.md`](../AGENTS.md)) to the system prompt. `false` leaves them out.      |
+| `reviewRequest` | `"@claude please review this pull request."`    | Comment `pr_create` posts on a new PR. Use another text for another reviewer, or `false` to post none. |
+| `web`           | `true`                                          | Serve the web board at `/api/board` on the OpenCode server's port.                                    |
+
+The review request starts the review cycle for reviewers that react to a mention, such as the Claude GitHub app. Without
+one, the review watcher still ends when anyone other than you reviews or comments, or when the review decision changes.
+
+## Command queue
+
+| Option              | Default                                           | Meaning                                                                          |
+| ------------------- | ------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `capacity`          | `3`                                               | Total cost of the jobs that run at once.                                         |
+| `lightCost`         | `1`                                               | Cost of a `light` job.                                                           |
+| `heavyCost`         | `3`                                               | Cost of a `heavy` job (with the default capacity, a heavy job runs alone).       |
+| `watchCost`         | `0`                                               | Cost of a `watch` job. Watchers take no slot and never wait behind other jobs.  |
+| `minFreeMb`         | `{ light: 1024, heavy: 6144, watch: 1024 }`       | Free memory a job of that weight needs before it starts.                         |
+| `budgetMb`          | `{ light: 2048, heavy: 8192, watch: 2048 }`       | Memory a job's processes may use. A job over it is killed and reported as such.  |
+| `defaultTimeoutSec` | `1800`                                            | Timeout of a command that gives none.                                            |
+| `maxTimeoutSec`     | `7200`                                            | Upper limit for any timeout.                                                     |
+| `maxWaitSec`        | `3600`                                            | A job still waiting for a slot after this long is dropped.                       |
+| `maxLogMb`          | `512`                                             | A job whose log grows past this is killed.                                       |
+| `batchMs`           | `3000`                                            | Results and answers for one session that arrive within this long of each other are sent as one message. |
+| `logDir`            | `~/.local/share/opencode/command-queue`           | State file and job logs. Logs are kept for 7 days.                               |
+
+`minFreeMb` and `budgetMb` merge with the defaults, so you can set one weight and keep the others.
+
+A timeout sends `SIGTERM` and then, 5 seconds later, `SIGKILL` to the job's whole process group.
+
+## Nix
+
+If you keep a Nix environment per project, queued commands run inside it.
+
+| Option      | Default          | Meaning                                                                                  |
+| ----------- | ---------------- | ---------------------------------------------------------------------------------------- |
+| `nix`       | `true`           | Look for a per-project Nix file. `false` always runs commands directly.                  |
+| `nixEnvDir` | `~/environments` | Directory searched for `<project folder name>.nix`. With no such file, nothing changes.  |
+
+A project in `~/code/api` with `~/environments/api.nix` has its commands run as
+`nix-shell ~/environments/api.nix --run '<command>'`.
+
+## Files the plugin writes
+
+| Where                                      | What                                                        |
+| ------------------------------------------ | ----------------------------------------------------------- |
+| OpenCode plugin storage                    | Tasks, PRs, questions and agent names, per project.         |
+| `<logDir>/state.json`                      | Queued and running jobs, recent results, undelivered wakes. |
+| `<logDir>/<time>-<id>.log` and `.exit`     | A job's output and exit code.                               |

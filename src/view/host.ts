@@ -1,0 +1,113 @@
+import type { RGBA } from "@opentui/core"
+import type { JSX } from "@opentui/solid"
+import type { Snapshot } from "../board.js"
+
+/**
+ * Everything the board view needs from the program that shows it. The view itself imports only @opentui/core,
+ * @opentui/solid and solid-js, so the same code runs inside the OpenCode TUI (host: ./tui-host) and in a browser
+ * tab on OpenTUI's wasm build (host: the web entry). Nothing here may mention OpenCode, Node or the DOM.
+ */
+
+/** The calls the view makes to the board server. Mirrors the TheBoard RPC in ../rpc.ts. */
+export interface BoardApi {
+  list(): Promise<Snapshot>
+  remove(input: { url: string }): Promise<unknown>
+  answer(input: { id: string; answer: string }): Promise<unknown>
+  dismiss(input: { id: string }): Promise<unknown>
+  archive(input: { id: string }): Promise<unknown>
+  deleteTask(input: { id: string }): Promise<unknown>
+  btw(input: { id: string; text: string }): Promise<unknown>
+  /** Calls `listener` when the server says the board changed. Returns the unsubscribe function. */
+  onUpdated(listener: () => void): () => void
+}
+
+/** Semantic colors the view uses, as RGBA values. The TUI host maps its theme; the web host ships a default. */
+export interface BoardTheme {
+  text: { base: RGBA; muted: RGBA }
+  /** A selected row of the board. In OpenCode's default theme the text turns orange and the background stays transparent. */
+  selected: { text: RGBA; background: RGBA }
+  /** The page behind everything. */
+  background: RGBA
+  /** Dialog panel (`base`) and toast (`high`) backgrounds. */
+  raised: { base: RGBA; high: RGBA }
+  /** The focused row of a dialog list: dark text on the accent color. */
+  focused: { text: RGBA; background: RGBA }
+  action: RGBA
+  info: RGBA
+  success: RGBA
+  warning: RGBA
+  error: RGBA
+  border: RGBA
+}
+
+export type ToastVariant = "success" | "warning" | "error" | "info"
+
+export interface SelectOption<T> {
+  title: string
+  value: T
+  disabled?: boolean
+  /** Muted text after the title. */
+  description?: string
+  /** Marks the option that is in effect now with a ● in front of it. */
+  current?: boolean
+}
+
+export interface DialogOptions {
+  size?: "medium" | "large"
+  centered?: boolean
+}
+
+export interface BoardDialogs {
+  /** A list the user picks one entry from. Resolves undefined when dismissed. */
+  select<T extends string>(input: { title: string; options: SelectOption<T>[]; size?: "medium" | "large" }): Promise<T | undefined>
+  /** Shows custom content. `onClose` runs when the host dismisses it (Escape, clicking outside). */
+  show(render: () => JSX.Element, onClose: () => void, options?: DialogOptions): void
+  clear(): void
+}
+
+/** One keyboard command. `bind` uses OpenTUI key names: "1", "tab", "up", "return", "escape", "q". */
+export interface BoardCommand {
+  id: string
+  title?: string
+  bind?: string
+  /** Offer it in the host's command palette, when it has one. */
+  palette?: boolean
+  /** Keep it out of help and palette listings. */
+  hidden?: boolean
+  enabled?: () => boolean
+  /** True for the keys of a dialog the view shows itself. While any dialog is open, a host runs only these. */
+  dialog?: boolean
+  run: () => void
+}
+
+/** What a host can do besides drawing. Everything here is optional behavior the view works without. */
+export interface BoardNavigation {
+  /** Opens the agent session a task or PR belongs to. Resolves false when the host has no sessions. */
+  openSession(sessionID: string): boolean
+  /** Opens a link in the user's browser. */
+  openUrl(url: string): void
+  /** Copies text to the user's clipboard. Resolves false when it could not. */
+  copy(text: string): boolean
+  /** Gives keyboard focus back to the main view after leaving the board. */
+  releaseFocus(): void
+  /** Called by the "close" command. The TUI hides its side panel; the web page ignores it. */
+  close(): void
+  /** True when the host is already showing the given session, so "go to the session" has nothing to do. */
+  isShowingSession(sessionID: string): boolean
+}
+
+export interface BoardHost {
+  api: BoardApi
+  theme: BoardTheme
+  dialogs: BoardDialogs
+  navigation: BoardNavigation
+  toast(message: string, variant?: ToastVariant): void
+  /** Registers commands for as long as the calling component lives. */
+  commands(factory: () => BoardCommand[]): void
+  /** The directory the board shows, or undefined for the host's default. A change reloads the board. */
+  directory(): string | undefined
+  /** Terminal height in rows; the view sizes its dialogs from it. */
+  rows(): number
+  /** Renders markdown. A host without syntax highlighting shows the text as it is. */
+  Markdown(props: { content: string; streaming?: boolean }): JSX.Element
+}

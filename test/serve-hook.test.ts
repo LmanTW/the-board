@@ -1,0 +1,166 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test"
+import http from "node:http"
+import { mkdtemp, writeFile, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type { AddressInfo } from "node:net"
+import { installBoardRoute, boardPage } from "../src/web/serve-hook.js"
+
+// A stand-in for the OpenCode server: /api/info answers 200 only for the right Basic credentials, an auth_token
+// query value or the right session cookie, like the real one. Everything else is "OpenCode's own" 404 route.
+const PASSWORD = "secret"
+const basic = (password: string) => `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`
+
+let server: http.Server
+let base: string
+let dir: string
+let route: { dispose(): void }
+
+beforeAll(async () => {
+  dir = await mkdtemp(join(tmpdir(), "board-route-"))
+  await writeFile(join(dir, "bundle.js"), "console.log('board')")
+  await writeFile(join(dir, "opentui.wasm"), Buffer.from([0, 0x61, 0x73, 0x6d]))
+  server = http.createServer((request, response) => {
+    const url = new URL(request.url ?? "/", "http://localhost")
+    if (url.pathname === "/api/info") {
+      const token = url.searchParams.get("auth_token")
+      const ok =
+        request.headers.authorization === basic(PASSWORD) ||
+        (token !== null && Buffer.from(token, "base64").toString() === `opencode:${PASSWORD}`) ||
+        /(^|; )opencode_session_\d+=good(;|$)/.test(request.headers.cookie ?? "")
+      response.writeHead(ok ? 200 : 401)
+      return response.end("{}")
+    }
+    response.writeHead(200, { "content-type": "text/plain" })
+    response.end("opencode " + url.pathname)
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  route = installBoardRoute({ dir })
+})
+
+afterAll(async () => {
+  route.dispose()
+  server.close()
+  await rm(dir, { recursive: true, force: true })
+})
+
+const get = (path: string, init: RequestInit = {}) => fetch(base + path, { redirect: "manual", ...init })
+const signedIn = { headers: { authorization: basic(PASSWORD) } }
+
+describe("board route on the server's own listener", () => {
+  test("the page, script and wasm need no sign-in and never carry a Basic challenge", async () => {
+    for (const path of ["/api/board/", "/api/board/bundle.js", "/api/board/opentui.wasm"]) {
+      const response = await get(path)
+      expect(response.status).toBe(200)
+      expect(response.headers.get("www-authenticate")).toBeNull()
+    }
+  })
+
+  test("everything else is refused without credentials, with no Basic challenge", async () => {
+    for (const path of ["/api/board/bundle.js.map", "/api/board/other.txt", "/api/board/nope"]) {
+      const response = await get(path)
+      expect(response.status).toBe(401)
+      expect(response.headers.get("www-authenticate")).toBeNull()
+    }
+    expect((await get("/api/board/bundle.js.map", signedIn)).status).toBe(404)
+  })
+
+  test("refuses a wrong password and a wrong auth_token", async () => {
+    expect((await get("/api/board/bundle.js.map", { headers: { authorization: basic("nope") } })).status).toBe(401)
+    expect((await get("/api/board/bundle.js.map?auth_token=" + Buffer.from("opencode:nope").toString("base64"))).status).toBe(401)
+  })
+
+  test("serves the page for Basic credentials, an auth_token and a session cookie", async () => {
+    const page = await get("/api/board/", signedIn)
+    expect(page.status).toBe(200)
+    expect(page.headers.get("content-type")).toContain("text/html")
+    expect(page.headers.get("cache-control")).toBe("no-store")
+    expect(await page.text()).toBe(boardPage("/api/board/"))
+    expect((await get("/api/board/?auth_token=" + Buffer.from(`opencode:${PASSWORD}`).toString("base64"))).status).toBe(200)
+    expect((await get("/api/board/", { headers: { cookie: "opencode_session_1=good" } })).status).toBe(200)
+  })
+
+  test("serves the bundle and the wasm file, compressed on request, with a validator", async () => {
+    const script = await get("/api/board/bundle.js", { headers: { ...signedIn.headers, "accept-encoding": "identity" } })
+    expect(script.status).toBe(200)
+    expect(script.headers.get("content-type")).toContain("text/javascript")
+    expect(await script.text()).toBe("console.log('board')")
+    const wasm = await get("/api/board/opentui.wasm", signedIn)
+    expect(wasm.headers.get("content-type")).toBe("application/wasm")
+    expect([...new Uint8Array(await wasm.arrayBuffer())]).toEqual([0, 0x61, 0x73, 0x6d])
+    const etag = script.headers.get("etag")!
+    expect((await get("/api/board/bundle.js", { headers: { ...signedIn.headers, "if-none-match": etag } })).status).toBe(304)
+  })
+
+  test("serves only the listed files: no traversal, no other names", async () => {
+    // Sent as a raw request line, so the client cannot tidy the path first.
+    const port = Number(new URL(base).port)
+    const raw = (path: string) =>
+      new Promise<{ status: number; body: string }>((resolve, reject) => {
+        const request = http.request({ host: "127.0.0.1", port, path, method: "GET", headers: signedIn.headers }, (response) => {
+          let body = ""
+          response.on("data", (chunk) => (body += chunk))
+          response.on("end", () => resolve({ status: response.statusCode ?? 0, body }))
+        })
+        request.on("error", reject)
+        request.end()
+      })
+    // Names that stay under /api/board and are not one of the three files: the board answers 404.
+    for (const path of ["/api/board/other.txt", "/api/board/bundle.js/x", "/api/board/bundle.js.map.bak", "/api/board/%00bundle.js", "/api/board/..%2fetc%2fpasswd", "/api/board/bundle.js%2f..%2fx"]) {
+      const { status, body } = await raw(path)
+      expect(status).toBe(404)
+      expect(body).not.toContain("root:")
+    }
+    // Dot segments leave /api/board once the server resolves them, so OpenCode's own routes answer: never the board's file.
+    for (const path of ["/api/board/../bundle.js", "/api/board/%2e%2e/%2e%2e/etc/passwd", "/api/board/..\\bundle.js"]) {
+      const { body } = await raw(path)
+      expect(body).not.toBe("console.log('board')")
+      expect(body).not.toContain("root:")
+    }
+  })
+
+  test("only GET and HEAD", async () => {
+    expect((await get("/api/board/", { method: "POST", ...signedIn })).status).toBe(405)
+  })
+
+  test("/board and anything under it redirect to the board's real address without credentials", async () => {
+    for (const path of ["/board", "/board/", "/board/x?y=1"]) {
+      const response = await get(path)
+      expect(response.status).toBe(308)
+      expect(response.headers.get("location")).toBe("/api/board/" + (path.includes("?") ? "?y=1" : ""))
+    }
+    expect(await (await get("/boardwalk", signedIn)).text()).toBe("opencode /boardwalk")
+  })
+
+  test("/api/board redirects to /api/board/ without needing credentials", async () => {
+    const response = await get("/api/board?x=1")
+    expect(response.status).toBe(308)
+    expect(response.headers.get("location")).toBe("/api/board/?x=1")
+  })
+
+  test("every other path reaches OpenCode's own routes untouched", async () => {
+    for (const path of ["/api/boardwalk", "/api/info", "/", "/api/agent"]) {
+      const response = await get(path, signedIn)
+      if (path === "/api/info") expect(response.status).toBe(200)
+      else expect(await response.text()).toBe("opencode " + path)
+    }
+  })
+
+  test("a second install takes over, and disposing it brings the first back", async () => {
+    const other = await mkdtemp(join(tmpdir(), "board-route-"))
+    await writeFile(join(other, "bundle.js"), "console.log('second')")
+    const second = installBoardRoute({ dir: other })
+    expect(await (await get("/api/board/bundle.js", { headers: { ...signedIn.headers, "accept-encoding": "identity" } })).text()).toBe("console.log('second')")
+    second.dispose()
+    expect(await (await get("/api/board/bundle.js", { headers: { ...signedIn.headers, "accept-encoding": "identity" } })).text()).toBe("console.log('board')")
+    await rm(other, { recursive: true, force: true })
+  })
+
+  test("the wrapper is installed once however many routes register", () => {
+    const first = http.Server.prototype.emit
+    const again = installBoardRoute({ dir })
+    expect(http.Server.prototype.emit).toBe(first)
+    again.dispose()
+  })
+})

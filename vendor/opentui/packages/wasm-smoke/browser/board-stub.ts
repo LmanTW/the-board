@@ -1,0 +1,84 @@
+// Sample board data and a BoardApi that serves it from memory, so the real board view can be exercised in a
+// page without a server. answer/dismiss/archive/btw change the data and notify, like the server does.
+import { STATES } from "../../../../../src/states.ts"
+import type { Snapshot } from "../../../../../src/board.ts"
+import type { BoardApi } from "../../../../../src/view/host.ts"
+
+const now = Date.now()
+const minutes = (n: number) => now - n * 60_000
+
+export function createStubApi() {
+  let snapshot: Snapshot = {
+    states: STATES.map((s) => ({ ...s })),
+    entries: [
+      { url: "https://github.com/acme/app/pull/101", pr: 101, task: "wasm", title: "Build OpenTUI for WebAssembly", state: "waiting_human", note: "Needs a decision on the image decoders.", sessionID: "ses_1", updatedAt: minutes(3) },
+      { url: "https://github.com/acme/app/pull/98", pr: 98, task: "binding", title: "Wasm FFI backend for core", state: "waiting_review", note: "", sessionID: "ses_2", updatedAt: minutes(41) },
+      { url: "https://github.com/acme/app/pull/95", pr: 95, task: "host", title: "Board host interface", state: "waiting_ci", note: "CI running on branch wasm.", sessionID: null, updatedAt: minutes(8) },
+    ],
+    tasks: [
+      { id: "web-board", title: "Web board", status: "working", parent: null, note: "", sessionID: "ses_1", archived: false, agent: "amber", createdAt: now - 9e6, updatedAt: now - 1e5 },
+      { id: "wasm", title: "OpenTUI WASM build", status: "completed", parent: "web-board", note: "", sessionID: "ses_1", archived: false, agent: "amber", createdAt: now - 8e6, updatedAt: now - 2e5 },
+      { id: "binding", title: "JS binding over WASM", status: "in_review", parent: "web-board", note: "", sessionID: "ses_2", archived: false, agent: "amber", createdAt: now - 7e6, updatedAt: now - 3e5 },
+      { id: "host", title: "Board host interface", status: "pending", parent: "web-board", note: "", sessionID: null, archived: false, agent: null, createdAt: now - 6e6, updatedAt: now - 4e5 },
+    ],
+    questions: [
+      {
+        id: "q1", sessionID: "ses_1", agent: "amber", branch: "wasm",
+        question: "Ship the image decoders in the wasm build?",
+        context: "The module imports 11 env.ot_image_* functions that are stubbed. The board never shows images, so they could stay out.",
+        options: [
+          { label: "Leave them out", description: "Smaller module, images unsupported.", recommended: true },
+          { label: "Compile libwebp and stb", description: "About 300 KB more." },
+        ],
+        status: "pending", answer: null, askedAt: minutes(5), answeredAt: null, thinking: false, delivered: false, thread: [],
+      },
+    ],
+    queue: {
+      capacity: 3, used: 1, freeMemoryMb: 9000, memPercent: 24, cpuPercent: 17,
+      jobs: [{ id: "q1", command: "zig build wasm", description: "Rebuild wasm", weight: "heavy", cwd: "/", sessionID: "ses_1", state: "running", queuedAt: minutes(2), startedAt: minutes(2), attempts: 1, restored: false, paused: false, peakMb: 600, budgetMb: 4000 }],
+      recent: [{ id: "q0", description: "Typecheck the board", weight: "light", exitCode: 0, timedOut: false, cancelled: false, ranMs: 3000, logFile: "", finishedAt: minutes(1), peakMb: 270, overBudget: false }],
+    },
+  }
+  const listeners = new Set<() => void>()
+  const notify = () => listeners.forEach((listener) => listener())
+  const calls: { method: string; input: unknown }[] = []
+  const api: BoardApi = {
+    list: async () => structuredClone(snapshot),
+    remove: async (input) => void calls.push({ method: "remove", input }),
+    answer: async (input) => {
+      calls.push({ method: "answer", input })
+      snapshot = { ...snapshot, questions: snapshot.questions.map((q) => (q.id === input.id ? { ...q, status: "answered", answer: input.answer } : q)) }
+      notify()
+    },
+    dismiss: async (input) => void calls.push({ method: "dismiss", input }),
+    archive: async (input) => {
+      calls.push({ method: "archive", input })
+      snapshot = { ...snapshot, tasks: snapshot.tasks.map((t) => (t.id === input.id ? { ...t, archived: true } : t)) }
+      notify()
+    },
+    deleteTask: async (input) => {
+      calls.push({ method: "deleteTask", input })
+      const gone = new Set([input.id])
+      for (let grew = true; grew; ) {
+        grew = false
+        for (const t of snapshot.tasks) if (t.parent && gone.has(t.parent) && !gone.has(t.id)) (gone.add(t.id), (grew = true))
+      }
+      snapshot = { ...snapshot, tasks: snapshot.tasks.filter((t) => !gone.has(t.id)), entries: snapshot.entries.filter((e) => !gone.has(e.task)) }
+      notify()
+    },
+    btw: async (input) => {
+      calls.push({ method: "btw", input })
+      snapshot = {
+        ...snapshot,
+        questions: snapshot.questions.map((q) =>
+          q.id === input.id ? { ...q, thread: [...q.thread, { role: "user", text: input.text, at: Date.now() }, { role: "assistant", text: "Short answer: yes, it is safe to leave them out.", at: Date.now() }] } : q,
+        ),
+      }
+    },
+    onUpdated(listener) {
+      listeners.add(listener)
+      return () => void listeners.delete(listener)
+    },
+  }
+  return { api, calls }
+}

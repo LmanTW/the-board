@@ -1,0 +1,18 @@
+--- /tmp/CalculateLayout.orig.cpp	2026-11-30 09:44:48.260323612 +0000
++++ zig-deps/yoga/yoga/algorithm/CalculateLayout.cpp	2026-11-30 09:39:19.808690382 +0000
+@@ -2091,11 +2091,15 @@
+     on = on && testListMemo != 0;
+ #endif
+     if (on) {
++#if defined(__cpp_exceptions)
+       try {
+         memo->entries.resize(node->getChildCount());
+       } catch (const std::bad_alloc&) {
+         on = false;
+       }
++#else
++      memo->entries.resize(node->getChildCount());
++#endif
+     }
+     if (!on) {
+       memo->resetSlots();
