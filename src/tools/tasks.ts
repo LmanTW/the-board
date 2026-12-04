@@ -3,17 +3,32 @@ import { requireCapital, text, type Editor, type Services } from "./context.js"
 
 const taskStatusHelp = TASK_STATUSES.map((t) => `- ${t.id}: ${t.description}`).join("\n")
 
+export type TreeOptions = {
+  /** Agent name by session id. */
+  owners?: Record<string, string>
+  /** The session asking: its tasks are marked "(you)". */
+  me?: string
+  compact?: boolean
+}
+
 export const renderTree = (
   all: Task[],
   prs: { task: string; pr: number | null; url: string; state: string }[],
-  compact = false,
+  { owners = {}, me, compact = false }: TreeOptions = {},
 ) => {
   const lines: string[] = []
+  const owner = (task: Task) => {
+    const name = task.sessionID ? owners[task.sessionID] : undefined
+    if (task.sessionID && task.sessionID === me) return ` · ${name ?? "you"} (you)`
+    return name ? ` · ${name}` : ""
+  }
   const walk = (parent: string | null, indent: string) => {
     for (const task of all.filter((t) => t.parent === parent)) {
       const done = compact && task.status === "completed"
       const attached = prs.filter((p) => p.task === task.id).map((p) => `#${p.pr ?? p.url}`)
-      lines.push(`${indent}${task.id} [${task.status}] ${task.title}${!done && task.note ? ` — ${task.note}` : ""}${attached.length ? ` (PRs: ${attached.join(", ")})` : ""}`)
+      lines.push(
+        `${indent}${task.id} [${task.archived ? "archived" : task.status}] ${task.title}${!done && task.note ? ` — ${task.note}` : ""}${attached.length ? ` (PRs: ${attached.join(", ")})` : ""}${owner(task)}`,
+      )
       if (!done) walk(task.id, `${indent}  `)
     }
   }
@@ -21,7 +36,14 @@ export const renderTree = (
   return lines.join("\n")
 }
 
-export function registerTaskTools(editor: Editor, { tasks, store, notify }: Services) {
+export function registerTaskTools(editor: Editor, { tasks, store, notify, names, sessionInfo }: Services) {
+  // The agent's own name, given out on first use like the session title is.
+  const nameOf = async (sessionID: string) => {
+    const info = await sessionInfo(sessionID).catch(() => undefined)
+    if ((info as { parentID?: string } | undefined)?.parentID) return undefined
+    return (await names.all())[sessionID] ?? (await names.assign(sessionID, async () => true))
+  }
+
   editor.add({
     name: "task_update",
     options: { codemode: false },
@@ -72,12 +94,34 @@ export function registerTaskTools(editor: Editor, { tasks, store, notify }: Serv
   editor.add({
     name: "task_list",
     options: { codemode: false },
-    description: "Show the roadmap: every task as a tree, with its status and the PRs attached to it.",
-    input: { type: "object", properties: {}, additionalProperties: false },
-    execute: async () => {
-      const all = (await tasks.list()).filter((t) => !t.archived)
-      if (all.length === 0) return text("No active task.")
-      return text(renderTree(all, await store.list()))
+    description: [
+      "Show the whole roadmap of this project: every task from every agent as a tree, with its status, its note, the PRs attached to it and the agent that owns it.",
+      "The first line tells you your own name, and your own tasks are marked \"(you)\", so you can tell which task is yours and which belong to other agents.",
+      "Do not change another agent's task unless the human asks you to: work on your own, and add subtasks under it.",
+      "By default finished tasks that were archived are left out; pass `archived: true` to include them, or `mine: true` to show only your own tasks.",
+    ].join(" "),
+    input: {
+      type: "object",
+      properties: {
+        mine: { type: "boolean", description: "Only your own tasks (and the tasks above them, so the tree stays readable). Default false." },
+        archived: { type: "boolean", description: "Include archived tasks. Default false." },
+      },
+      additionalProperties: false,
+    },
+    execute: async (input, context) => {
+      const args = input as { mine?: boolean; archived?: boolean }
+      const me = await nameOf(context.sessionID)
+      const owners = await names.all()
+      const everything = (await tasks.list()).filter((t) => args.archived === true || !t.archived)
+      const keep = new Set<string>()
+      if (args.mine === true) {
+        for (const task of everything.filter((t) => t.sessionID === context.sessionID))
+          for (let up: Task | undefined = task; up && !keep.has(up.id); up = everything.find((t) => t.id === up!.parent)) keep.add(up.id)
+      }
+      const shown = args.mine === true ? everything.filter((t) => keep.has(t.id)) : everything
+      const who = me ? `You are ${me}. Tasks marked (you) are yours; the others belong to the agent named after the dot.` : "You are a subagent, so you have no name of your own."
+      if (shown.length === 0) return text(`${who}\n\n${args.mine === true ? "You have no task on the roadmap yet." : "No active task."}`)
+      return text(`${who}\n\n${renderTree(shown, await store.list(), { owners, me: context.sessionID })}`)
     },
   })
 

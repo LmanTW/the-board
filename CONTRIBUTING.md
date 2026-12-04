@@ -124,13 +124,13 @@ Every PR goes through the same cycle before it can be merged, whoever wrote it. 
 
 1. **Open the PR** with a title as above and a description that says what changed and why. For a PR written by an agent,
    this is `pr_create`, which then does steps 2 and 3 by itself.
-2. **Ask Claude to review.** Comment on the PR with `@claude please review this pull request.` Claude's review is the
+2. **Ask Claude to review.** Comment on the PR with `@claude review this pull request.` The comment must start with `@claude review`: Claude ignores one that begins with anything else. Claude's review is the
    first review a PR has to pass.
 3. **Watch for the review.** An agent starts a review watcher (`pr_watch` with `review`); a person just waits for the
    notification. The review arrives as comments on the code and a review decision.
 4. **Answer every comment.** Reply in the thread, saying what you changed or why you did not, and resolve it once it is
    dealt with. Do not resolve a comment you have not answered. Agents use `pr_conversations` and `pr_reply`.
-5. **Push the fixes and ask again.** After pushing, comment `@claude please review again.` and go back to step 3. Repeat
+5. **Push the fixes and ask again.** After pushing, comment `@claude review again.` and go back to step 3. Repeat
    until Claude approves the PR. A review is not passed because the comments stopped: it is passed when the PR is
    approved.
 6. **Wait for CI.** Once Claude has approved, CI has to pass. If it fails, fix it and push. If the fix changes the code

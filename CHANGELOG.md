@@ -4,8 +4,11 @@
 
 First public release.
 
-- Roadmap of tasks with agent names, attached PRs, statuses and an archive. A task, active or not, can be deleted from
+- Roadmap of tasks with agent names, attached PRs, statuses and an archive. `task_list` gives an agent the whole
+  roadmap with its own name, its tasks marked "(you)" and the owner of every other task. A task, active or not, can be deleted from
   its menu after a confirmation; its subtasks and its PR rows go with it and the PRs' watchers stop.
+- The roadmap follows the PRs: a task moves to `in_review` when its first PR opens and to `completed` when its last PR
+  merges (with its subtasks done), and a `working` task that has not changed for 4 hours is raised with its agent, attached to the next wake-up message.
 - PR tools (`pr_create`, `pr_comment`, `pr_conversations`, `pr_reply`, `pr_edit`, `pr_close`, `pr_view`, `pr_status`,
   `pr_watch`) and a guard that rejects raw `gh pr` calls.
 - Automatic review cycle: a review request and review watcher on `pr_create`, then CI and merge watchers after an

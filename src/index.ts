@@ -6,7 +6,7 @@ import { parsePr, prInfo } from "./github.js"
 import { ToolTracker } from "./busy.js"
 import { RAW_PR_MESSAGE, rawPrCommand } from "./guard.js"
 import { watchMessage } from "./watch-rules.js"
-import { createSyncPr } from "./tools/sync.js"
+import { createSyncPr, withAuto } from "./tools/sync.js"
 import { createStartWatch, nextWatch } from "./tools/watcher.js"
 import { registerAskTool } from "./tools/ask.js"
 import { registerPrTools } from "./tools/pr.js"
@@ -18,7 +18,7 @@ import { QuestionStore, wakeText } from "./questions.js"
 import { TheBoard } from "./rpc.js"
 import { STATES } from "./states.js"
 import { BoardStore } from "./store.js"
-import { TaskStore, deletionScope, normalizeTaskId } from "./tasks.js"
+import { TaskStore, deletionScope, normalizeTaskId, roadmapReminder, staleTasks } from "./tasks.js"
 import { installBoardRoute } from "./web/serve-hook.js"
 
 // The board's rules live in AGENTS.md, the same file an agent reads in the repository. OpenCode
@@ -176,15 +176,27 @@ export default Plugin.define({
     const retry = setInterval(() => void redeliver(), 30_000)
     retry.unref?.()
 
+    // Reminders ride on a wake-up: the agent is about to start a turn anyway, so one prompt carries the news and what
+    // it should do about the roadmap. A task is raised again only after another stale period.
+    const STALE_TASK_MS = 4 * 60 * 60 * 1000
+    const reminded = new Map<string, number>()
+    const reminders = async (sessionID: string) => {
+      const now = Date.now()
+      const stale = staleTasks(await tasks.list(), sessionID, now, STALE_TASK_MS).filter((t) => now - (reminded.get(t.id) ?? 0) > STALE_TASK_MS)
+      return { text: roadmapReminder(stale, now), mark: () => stale.forEach((t) => reminded.set(t.id, now)) }
+    }
+
     const detach = queue.attach(projectID, async (sessionID, message) => {
       if (inToolCall(sessionID)) throw new Error("the session is still in a tool call")
+      const reminder = await reminders(sessionID).catch(() => ({ text: undefined, mark: () => {} }))
       await ctx.session.prompt({
         sessionID,
-        text: message,
+        text: reminder.text ? `${message}\n\n---\n\n${reminder.text}` : message,
         metadata: { source: "the-board", kind: "wake" },
         delivery: "steer",
         resume: true,
       })
+      reminder.mark()
     })
 
     const userActive = new AbortController()
@@ -208,7 +220,7 @@ export default Plugin.define({
       const synced = await syncPr(job.tag.url, job.sessionID, { optional: true }).catch(() => undefined)
       if (!synced) return
       const ended = result.timedOut ? "timeout" : result.lost || result.exitCode === null ? "lost" : result.exitCode !== 0 ? "lost" : undefined
-      const message = watchMessage(job.tag.watch ?? "ci", synced.info, synced.state, Math.round(result.ranMs / 60000), ended)
+      const message = withAuto(watchMessage(job.tag.watch ?? "ci", synced.info, synced.state, Math.round(result.ranMs / 60000), ended), synced)
       // An approval is the one hand-off that needs no decision: start the next watcher for the agent.
       if (!ended && job.tag.watch === "review" && synced.info.review === "APPROVED") {
         const next = nextWatch(synced.info)

@@ -10,8 +10,9 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { buildRoadmap } from "../src/roadmap.js"
 import { QuestionStore, wakeText } from "../src/questions.js"
+import { renderTree } from "../src/tools/tasks.js"
 import { nextWatch } from "../src/tools/watcher.js"
-import { canArchive, deletionScope, normalizeTaskId, TaskStore, type Task } from "../src/tasks.js"
+import { canArchive, deletionScope, normalizeTaskId, roadmapReminder, staleTasks, TaskStore, type Task } from "../src/tasks.js"
 
 const info = (over: Partial<PrInfo> = {}, checks: Partial<PrInfo["checks"]> = {}): PrInfo => ({
   url: "https://github.com/o/r/pull/1",
@@ -357,4 +358,94 @@ describe("CommandQueue history", () => {
       queue.dispose()
     }
   }, 30_000)
+})
+
+describe("renderTree owners", () => {
+  const all = [
+    task("mine", { sessionID: "ses_a" }),
+    task("child", { parent: "mine", sessionID: "ses_b", status: "pending" }),
+    task("theirs", { sessionID: "ses_b" }),
+    task("old", { sessionID: "ses_c", status: "completed", archived: true }),
+    task("loose"),
+  ]
+  const owners = { ses_a: "Alma", ses_b: "Otis" }
+
+  test("marks the asking agent's tasks and names everyone else", () => {
+    const lines = renderTree(all, [], { owners, me: "ses_a" }).split("\n")
+    expect(lines[0]).toBe("mine [working] mine · Alma (you)")
+    expect(lines[1]).toBe("  child [pending] child · Otis")
+    expect(lines[2]).toBe("theirs [working] theirs · Otis")
+  })
+
+  test("shows no owner for a task nobody owns, and labels archived tasks", () => {
+    const lines = renderTree(all, [], { owners, me: "ses_a" }).split("\n")
+    expect(lines).toContain("old [archived] old")
+    expect(lines).toContain("loose [working] loose")
+  })
+
+  test("keeps the PRs and the note", () => {
+    const out = renderTree([task("a", { note: "half done", sessionID: "ses_a" })], [{ task: "a", pr: 7, url: "u", state: "x" }], { owners, me: "ses_b" })
+    expect(out).toBe("a [working] a — half done (PRs: #7) · Alma")
+  })
+})
+
+describe("the board keeps the roadmap current by itself", () => {
+  const memory = () => {
+    const data = new Map<string, unknown>()
+    return { get: async (key: string) => data.get(key), set: async (key: string, value: unknown) => void data.set(key, value) }
+  }
+  const store = async (...items: { id: string; status: Task["status"]; parent?: string }[]) => {
+    const s = new TaskStore(memory(), "tasks")
+    for (const i of items) await s.upsert({ id: i.id, title: i.id, status: i.status, parent: i.parent }, "ses_a")
+    return s
+  }
+  const status = async (s: TaskStore, id: string) => (await s.get(id))?.status
+
+  test("a task with a new PR moves from working or pending to in_review, and nothing else is touched", async () => {
+    const s = await store({ id: "a", status: "working" }, { id: "b", status: "pending" }, { id: "c", status: "blocked" }, { id: "d", status: "completed" })
+    for (const id of ["a", "b", "c", "d"]) await s.setStatus(id, "in_review", ["working", "pending"])
+    expect([await status(s, "a"), await status(s, "b"), await status(s, "c"), await status(s, "d")]).toEqual(["in_review", "in_review", "blocked", "completed"])
+  })
+
+  test("the last merged PR completes an in_review task", async () => {
+    const s = await store({ id: "a", status: "in_review" })
+    expect((await s.finish("a", 0))?.status).toBe("completed")
+    expect(await status(s, "a")).toBe("completed")
+  })
+
+  test("it does not complete a task that has another PR, an unfinished subtask, or is not in review", async () => {
+    const s = await store({ id: "a", status: "in_review" }, { id: "kid", status: "working", parent: "a" }, { id: "w", status: "working" }, { id: "x", status: "in_review" })
+    expect(await s.finish("a", 0)).toBeUndefined()
+    expect(await s.finish("w", 0)).toBeUndefined()
+    expect(await s.finish("x", 1)).toBeUndefined()
+    expect([await status(s, "a"), await status(s, "w"), await status(s, "x")]).toEqual(["in_review", "working", "in_review"])
+    await s.upsert({ id: "kid", title: "kid", status: "completed" }, "ses_a")
+    expect((await s.finish("a", 0))?.status).toBe("completed")
+  })
+
+  test("a task of an agent is stale when it says working and was not touched for the period", () => {
+    const now = 100 * 3_600_000, h = 3_600_000
+    const all = [
+      task("old", { sessionID: "ses_a", updatedAt: now - 5 * h }),
+      task("fresh", { sessionID: "ses_a", updatedAt: now - 1 * h }),
+      task("blocked", { sessionID: "ses_a", status: "blocked", updatedAt: 0 }),
+      task("other", { sessionID: "ses_b", updatedAt: 0 }),
+      task("gone", { sessionID: "ses_a", updatedAt: 0, archived: true }),
+    ]
+    expect(staleTasks(all, "ses_a", now, 4 * h).map((t) => t.id)).toEqual(["old"])
+  })
+})
+
+describe("roadmap reminder", () => {
+  const h = 3_600_000
+
+  test("there is no reminder when no task is stale", () => expect(roadmapReminder([], 0)).toBeUndefined())
+
+  test("it lists each stale task with its age and says what to do", () => {
+    const text = roadmapReminder([task("a", { title: "Parser", updatedAt: 0 }), task("b", { title: "Lexer", updatedAt: 3 * h })], 7 * h)!
+    expect(text).toContain("# Reminder: check the roadmap")
+    expect(text).toContain("- a: Parser (last updated 7h ago)")
+    expect(text).toContain("- b: Lexer (last updated 4h ago)")
+    expect(text).toContain("task_update")
+  })
 })

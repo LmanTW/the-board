@@ -3,7 +3,7 @@ import { STATES, STATE_IDS, type StateID } from "../states.js"
 import { normalizeTaskId } from "../tasks.js"
 import type { WatchKind } from "../watch.js"
 import { text, urlProperty, type Editor, type Services } from "./context.js"
-import { untracked, type SyncPr } from "./sync.js"
+import { untracked, withAuto, type SyncPr } from "./sync.js"
 import { REVIEW_REQUEST, type StartWatch } from "./watcher.js"
 
 const stateHelp = STATES.map((s) => `- ${s.id}: ${s.description}`).join("\n")
@@ -46,8 +46,10 @@ export function registerPrTools(editor: Editor, { ctx, tasks, sessionInfo, optio
       if (!(await tasks.get(taskId))) throw new Error(`unknown task "${taskId}": create it with task_update first, then call pr_create again.`)
       const session = await sessionInfo(context.sessionID)
       const url = await createPr(args, session?.directory ?? ctx.location.directory)
-      const { info, state } = await syncPr(url, context.sessionID, { task: taskId, note: args.note })
+      const opened = await syncPr(url, context.sessionID, { task: taskId, note: args.note })
+      const { info, state } = opened
       const lines = [`Opened ${describe(info, state)}`, ""]
+      if (opened.auto) lines.push(opened.auto, "")
       if (info.mergeable === "CONFLICTING") {
         lines.push("The PR has merge conflicts, so the review cycle was not started. Resolve them, push, and check with pr_status; the review starts once it is conflict-free.")
         return text(lines.join("\n"))
@@ -119,15 +121,16 @@ export function registerPrTools(editor: Editor, { ctx, tasks, sessionInfo, optio
     },
     execute: async (input, context) => {
       const args = input as { url: string; state?: StateID; note?: string; task?: string }
-      const { info, state } = await syncPr(args.url, context.sessionID, args)
-      return text(describe(info, state))
+      const synced = await syncPr(args.url, context.sessionID, args)
+      return text(withAuto(describe(synced.info, synced.state), synced))
     },
   })
 
   editor.add({
     name: "pr_comment",
     options: { codemode: false },
-    description: "Post a comment on a pull request with gh. Use this instead of `gh pr comment`. For a reply inside a review thread use pr_reply.",
+    description:
+      "Post a comment on a pull request with gh. Use this instead of `gh pr comment`. For a reply inside a review thread use pr_reply. To ask Claude for a review (or for another one after you pushed fixes), the comment must START with \"@claude review\", for example \"@claude review again: the queue comments are fixed\": Claude ignores a comment that begins with anything else.",
     input: {
       type: "object",
       properties: { url: urlProperty, body: { type: "string", description: "Comment text. Markdown allowed." } },
@@ -137,8 +140,8 @@ export function registerPrTools(editor: Editor, { ctx, tasks, sessionInfo, optio
     execute: async (input, context) => {
       const args = input as { url: string; body: string }
       const link = await commentOnPr(args.url, args.body)
-      const { info, state, tracked } = await syncPr(args.url, context.sessionID, { optional: true })
-      return text([`Commented: ${link}`, "", describe(info, state)].join("\n") + untracked(tracked))
+      const synced = await syncPr(args.url, context.sessionID, { optional: true })
+      return text(withAuto([`Commented: ${link}`, "", describe(synced.info, synced.state)].join("\n") + untracked(synced.tracked), synced))
     },
   })
 
@@ -188,8 +191,8 @@ export function registerPrTools(editor: Editor, { ctx, tasks, sessionInfo, optio
     execute: async (input, context) => {
       const args = input as { url: string; comment?: string }
       await closePr(args.url, args.comment)
-      const { info } = await syncPr(args.url, context.sessionID, { optional: true })
-      return text(`Closed PR #${info.number} (${info.state}). It is no longer on the board.`)
+      const synced = await syncPr(args.url, context.sessionID, { optional: true })
+      return text(withAuto(`Closed PR #${synced.info.number} (${synced.info.state}). It is no longer on the board.`, synced))
     },
   })
 
@@ -279,7 +282,7 @@ export function registerPrTools(editor: Editor, { ctx, tasks, sessionInfo, optio
       return text(
         [
           `Watching ${args.watch} of PR #${result.number} as ${result.id}${result.replaced ? ` (replaced ${result.replaced} older watcher${result.replaced === 1 ? "" : "s"})` : ""}. The session is not blocked: keep working, and the result arrives as a new message. Cancel it with queue_cancel ${result.id} if it is no longer needed.`,
-          synced ? `\n${describe(synced.info, synced.state)}${untracked(synced.tracked)}` : "",
+          synced ? `\n${describe(synced.info, synced.state)}${untracked(synced.tracked)}${synced.auto ? `\n\n${synced.auto}` : ""}` : "",
         ].join(""),
       )
     },

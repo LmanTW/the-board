@@ -38,6 +38,21 @@ export const canArchive = (all: Task[], task: Task) => {
   return !open(task.id)
 }
 
+/** Tasks of one session that say "working" but have not been touched for `maxAgeMs`: the agent most likely forgot to update them. */
+export const staleTasks = (all: Task[], sessionID: string, now: number, maxAgeMs: number) =>
+  all.filter((t) => !t.archived && t.sessionID === sessionID && t.status === "working" && now - t.updatedAt > maxAgeMs)
+
+/** The reminder that goes with a wake-up: the tasks of the session that say "working" but have not changed for hours. */
+export const roadmapReminder = (stale: Task[], now: number) =>
+  stale.length === 0
+    ? undefined
+    : [
+        "# Reminder: check the roadmap",
+        "These tasks of yours still say \"working\" but have not changed for hours:",
+        stale.map((t) => `- ${t.id}: ${t.title} (last updated ${Math.round((now - t.updatedAt) / 3_600_000)}h ago)`).join("\n"),
+        "Update each one with task_update now: completed if it is done, in_review if its PR is open, blocked if something stops it, pending if you have not started. If \"working\" is still right, call task_update once more so the board knows.",
+      ].join("\n\n")
+
 /** What deleting a task takes with it: its subtasks, and the PRs on the board attached to it or to them. */
 export const deletionScope = <E extends { task: string }>(all: Task[], entries: E[], id: string) => {
   const subtasks: Task[] = []
@@ -162,6 +177,37 @@ export class TaskStore extends JsonStore<Task[]> {
       this.tasks = this.tasks.filter((t) => !gone.has(t))
       await this.save()
       return { task, removedSubtasks: below }
+    })
+  }
+
+  /** Changes a status the plugin knows the answer to, only when the task is in one of `from`. Returns the task when it changed. */
+  setStatus(id: string, status: TaskStatusID, from: TaskStatusID[]) {
+    return this.exclusive(async () => {
+      await this.refresh()
+      const task = this.tasks.find((t) => t.id === normalizeTaskId(id))
+      if (!task || !from.includes(task.status)) return undefined
+      task.status = status
+      task.updatedAt = Date.now()
+      await this.save()
+      return task
+    })
+  }
+
+  /**
+   * The last PR of a task merged. The task is completed when it said its work was done (in_review), no other PR of it is
+   * still on the board and every subtask is completed. Anything else is a decision for the agent.
+   */
+  finish(id: string, otherPrs: number) {
+    return this.exclusive(async () => {
+      await this.refresh()
+      const key = normalizeTaskId(id)
+      const task = this.tasks.find((t) => t.id === key)
+      if (!task || task.status !== "in_review" || otherPrs > 0) return undefined
+      if (this.below(key).some((t) => t.status !== "completed")) return undefined
+      task.status = "completed"
+      task.updatedAt = Date.now()
+      await this.save()
+      return task
     })
   }
 

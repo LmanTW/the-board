@@ -22,7 +22,7 @@ Options go in the plugin entry of `opencode.jsonc`. Every option is optional.
 | Option          | Default                                         | Meaning                                                                                               |
 | --------------- | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | `context`       | `true`                                          | Add the board rules ([`AGENTS.md`](../AGENTS.md)) to the system prompt. `false` leaves them out.      |
-| `reviewRequest` | `"@claude please review this pull request."`    | Comment `pr_create` posts on a new PR. Use another text for another reviewer, or `false` to post none. |
+| `reviewRequest` | `"@claude review this pull request."`           | Comment `pr_create` posts on a new PR. Use another text for another reviewer, or `false` to post none. Claude only reacts to a comment that starts with `@claude review`. |
 | `web`           | `true`                                          | Serve the web board at `/api/board` on the OpenCode server's port.                                    |
 
 The review request starts the review cycle for reviewers that react to a mention, such as the Claude GitHub app. Without

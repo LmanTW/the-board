@@ -52,7 +52,8 @@ export function createStartWatch({ ctx, queue, projectID, sessionInfo }: Pick<Se
   }
 }
 
-export const REVIEW_REQUEST = "@claude please review this pull request."
+// Claude only reacts to a comment that starts with "@claude review", so a request has to begin with exactly that.
+export const REVIEW_REQUEST = "@claude review this pull request."
 
 // Which watcher a PR needs next, from what GitHub says now. The review cycle comes first; CI and
 // the merge follow once it is approved. Undefined means someone has to act first (conflicts, a

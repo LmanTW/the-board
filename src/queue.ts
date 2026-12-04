@@ -1,7 +1,9 @@
 import { spawn } from "node:child_process"
+import { createHash } from "node:crypto"
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { fence, formatWake } from "./format.js"
 import { bootId, freeMemoryMb, isAlive, lastCheck, readExit, readProc, readTail, sessionUsage, systemUsage } from "./proc.js"
 
@@ -136,6 +138,8 @@ type Undelivered = {
   transient?: boolean
   /** Runs once the message has been delivered. */
   done?: () => void | Promise<void>
+  /** When it was queued. A message nobody can receive is dropped after `STALE_MS`. */
+  at?: number
 }
 type Reason = "timeout" | "cancel" | "output" | "budget"
 
@@ -143,8 +147,24 @@ const RECENT_LIMIT = 50
 const MAX_ATTEMPTS = 2
 const KILL_GRACE_MS = 5000
 const FLUSH_EVERY_MS = 15_000
+// A message for a project with no plugin instance (the project was renamed, its folder moved or deleted) can never be
+// sent, and nothing else would ever remove it.
+const STALE_MS = 24 * 60 * 60 * 1000
 const LOG_KEEP_MS = 7 * 24 * 60 * 60 * 1000
 const NIX_PATHS = [join(homedir(), ".nix-profile", "bin"), "/nix/var/nix/profiles/default/bin"]
+
+// The server may evaluate this module once per project, and again on every reload. What decides whether a queue can be
+// reused is the code it runs, not which copy of the class created it: a queue of identical code is shared, so no
+// project loses its wake-up hook to another project's copy of the module.
+export const SOURCE_ID = (() => {
+  try {
+    const hash = createHash("sha1")
+    for (const name of ["queue.ts", "format.ts", "proc.ts"]) hash.update(readFileSync(fileURLToPath(new URL(name, import.meta.url))))
+    return hash.digest("hex")
+  } catch {
+    return `unknown-${Math.random()}`
+  }
+})()
 
 export function quote(value: string) {
   return `'${value.replaceAll("'", `'\\''`)}'`
@@ -156,6 +176,7 @@ export function loopScript(command: string, intervalSec: number) {
 }
 
 export class CommandQueue {
+  readonly sourceId = SOURCE_ID
   options: QueueOptions
   listeners = new Set<() => void>()
   private jobs: Persisted[] = []
@@ -178,6 +199,15 @@ export class CommandQueue {
     this.ensureTimer()
   }
 
+  /** Takes over what projects have registered with the queue this one replaces, so none of them loses it. */
+  adopt(previous: CommandQueue | undefined) {
+    const old = previous as unknown as { wakers?: Map<string, Wake>; finishers?: Map<string, Finisher>; listeners?: Set<() => void> } | undefined
+    for (const [project, wake] of old?.wakers ?? []) if (!this.wakers.has(project)) this.wakers.set(project, wake)
+    for (const [project, finish] of old?.finishers ?? []) if (!this.finishers.has(project)) this.finishers.set(project, finish)
+    for (const listener of old?.listeners ?? []) this.listeners.add(listener)
+    this.flush()
+  }
+
   configure(options: Partial<QueueOptions>) {
     this.options = { ...this.options, ...options, minFreeMb: { ...this.options.minFreeMb, ...options.minFreeMb },
       budgetMb: { ...this.options.budgetMb, ...options.budgetMb },
@@ -195,7 +225,8 @@ export class CommandQueue {
       this.counter = state.counter ?? 0
       this.jobs = (state.jobs ?? []).map((job: Persisted) => ({ ...job, peakMb: job.peakMb ?? 0, restored: true }))
       this.recent = (state.recent ?? []).map((r: Recent) => ({ ...r, peakMb: r.peakMb ?? 0, overBudget: r.overBudget ?? false }))
-      this.undelivered = state.undelivered ?? []
+      const finished = new Map<string, number>((state.recent ?? []).map((r: Recent) => [r.id, r.finishedAt]))
+      this.undelivered = (state.undelivered ?? []).map((u: Undelivered) => ({ ...u, at: u.at ?? finished.get(u.id) ?? Date.now() }))
       if (state.boot && state.boot !== bootId()) this.afterReboot()
     } catch {}
     this.prune()
@@ -583,7 +614,7 @@ export class CommandQueue {
 
   private notify(job: Persisted, text: string) {
     if (this.undelivered.some((u) => u.id === job.id)) return
-    this.undelivered.push({ id: job.id, projectID: job.projectID, sessionID: job.sessionID, text })
+    this.undelivered.push({ id: job.id, projectID: job.projectID, sessionID: job.sessionID, text, at: Date.now() })
     this.save()
     this.scheduleFlush()
   }
@@ -594,7 +625,7 @@ export class CommandQueue {
    */
   deliverLater(item: { id: string; projectID: string; sessionID: string; text: string; done?: () => void | Promise<void> }) {
     if (this.undelivered.some((u) => u.id === item.id)) return
-    this.undelivered.push({ ...item, transient: true })
+    this.undelivered.push({ ...item, transient: true, at: Date.now() })
     this.ensureTimer()
     this.scheduleFlush()
   }
@@ -604,6 +635,19 @@ export class CommandQueue {
     if (this.flushTimer) return
     this.flushTimer = setTimeout(() => this.flush(), this.options.batchMs)
     this.flushTimer.unref?.()
+  }
+
+  // Why a wake-up did or did not go out, for `<logDir>/wake.log`. Delivery failures used to leave no trace at all.
+  private noted = new Map<string, number>()
+  private note(key: string, line: string, everyMs = 0) {
+    const now = Date.now()
+    if (everyMs && now - (this.noted.get(key) ?? 0) < everyMs) return
+    this.noted.set(key, now)
+    try {
+      const file = join(this.options.logDir, "wake.log")
+      if (existsSync(file) && statSync(file).size > 512 * 1024) renameSync(file, `${file}.1`)
+      appendFileSync(file, `${new Date().toISOString()} pid=${process.pid} ${line}\n`)
+    } catch {}
   }
 
   private flush() {
@@ -617,17 +661,32 @@ export class CommandQueue {
     }
     for (const [key, items] of groups) {
       const wake = this.wakers.get(items[0].projectID)
-      if (!wake || this.inflight.has(key)) continue
+      if (!wake) {
+        const stale = items.filter((item) => Date.now() - (item.at ?? Date.now()) > STALE_MS)
+        if (stale.length > 0) {
+          this.undelivered = this.undelivered.filter((u) => !stale.includes(u))
+          this.save()
+          this.note(`dropped:${key}`, `dropped ${stale.length} message(s) for session ${items[0].sessionID.slice(4, 12)} (${stale.map((i) => i.id).join(", ")}): project ${items[0].projectID.slice(0, 8)} has had no plugin instance for over a day`)
+        }
+        if (stale.length === items.length) continue
+        this.note(`nowaker:${key}`, `no waker for project ${items[0].projectID.slice(0, 8)}: ${items.length} message(s) wait for session ${items[0].sessionID.slice(4, 12)} (${items.map((i) => i.id).join(", ")})`, 60_000)
+        continue
+      }
+      if (this.inflight.has(key)) continue
       this.inflight.add(key)
       const sent = new Set(items)
       wake(items[0].sessionID, items.map((item) => item.text).join("\n\n---\n\n"))
         .then(async () => {
+          this.note(`sent:${key}`, `sent ${items.length} message(s) to session ${items[0].sessionID.slice(4, 12)} (${items.map((i) => i.id).join(", ")})`)
+          // Recorded as delivered first, so the same answer is not queued again in between.
+          for (const item of items) await Promise.resolve(item.done?.()).catch(() => {})
           this.undelivered = this.undelivered.filter((u) => !sent.has(u))
           this.save()
-          for (const item of items) await Promise.resolve(item.done?.()).catch(() => {})
           if (this.undelivered.some((u) => `${u.projectID}|${u.sessionID}` === key)) this.scheduleFlush()
         })
-        .catch(() => {})
+        .catch((error) =>
+          this.note(`failed:${key}`, `could not send ${items.length} message(s) to session ${items[0].sessionID.slice(4, 12)} (${items.map((i) => i.id).join(", ")}): ${error instanceof Error ? error.message : String(error)}`, 60_000),
+        )
         .finally(() => this.inflight.delete(key))
     }
   }
@@ -702,12 +761,14 @@ export function queueSingleton(options: Partial<QueueOptions>) {
   const key = Symbol.for("the-board.command-queue")
   const holder = globalThis as unknown as Record<symbol, CommandQueue | undefined>
   const existing = holder[key]
-  if (existing?.constructor === CommandQueue) {
+  if (existing && (existing as { sourceId?: string }).sourceId === SOURCE_ID) {
     existing.configure(options)
     return existing
   }
+  const next = new CommandQueue(options)
+  next.adopt(existing)
   existing?.dispose?.()
-  return (holder[key] = new CommandQueue(options))
+  return (holder[key] = next)
 }
 
 export const DEFAULT_ENV_DIR = join(homedir(), "environments")
