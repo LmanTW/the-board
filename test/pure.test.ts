@@ -11,7 +11,7 @@ import { join } from "node:path"
 import { buildRoadmap } from "../src/roadmap.js"
 import { QuestionStore, wakeText } from "../src/questions.js"
 import { renderTree } from "../src/tools/tasks.js"
-import { nextWatch } from "../src/tools/watcher.js"
+import { nextWatch, reviewRequestProblem, REVIEW_REQUEST } from "../src/tools/watcher.js"
 import { canArchive, deletionScope, normalizeTaskId, roadmapReminder, staleTasks, TaskStore, type Task } from "../src/tasks.js"
 
 const info = (over: Partial<PrInfo> = {}, checks: Partial<PrInfo["checks"]> = {}): PrInfo => ({
@@ -447,5 +447,33 @@ describe("roadmap reminder", () => {
     expect(text).toContain("- a: Parser (last updated 7h ago)")
     expect(text).toContain("- b: Lexer (last updated 4h ago)")
     expect(text).toContain("task_update")
+  })
+})
+
+describe("reviewRequestProblem", () => {
+  const ok = (body: string) => expect(reviewRequestProblem(body)).toBeUndefined()
+  const bad = (body: string) => expect(reviewRequestProblem(body)).toContain('STARTS with "@claude review"')
+
+  test("a request that starts with @claude review is fine", () => {
+    ok("@claude review this pull request.")
+    ok("@claude review head 24cbc255a3b1d84551b3c430f2a742fa5690e14f")
+    ok("  \n@claude review again: I fixed the two comments\n\nRound 1 notes")
+    ok(REVIEW_REQUEST)
+  })
+
+  test("a request with the mention later or worded differently is refused", () => {
+    bad("Round 1 on head `71855`: 1 blocking.\n\n@claude review head 24cbc")
+    bad("@claude please review this pull request.")
+    bad("Hi @claude, can you look again?")
+    bad("@claude, review it")
+    bad("@Claude Review")
+  })
+
+  test("text that does not ask Claude for anything is left alone", () => {
+    ok("Fixed the queue comments, ready for another look.")
+    ok("The review by Claude found two issues.")
+    ok("See claude@example.com for details")
+    ok("this is not an @claude-ish mention")
+    ok("")
   })
 })

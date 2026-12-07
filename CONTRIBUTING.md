@@ -124,7 +124,7 @@ Every PR goes through the same cycle before it can be merged, whoever wrote it. 
 
 1. **Open the PR** with a title as above and a description that says what changed and why. For a PR written by an agent,
    this is `pr_create`, which then does steps 2 and 3 by itself.
-2. **Ask Claude to review.** Comment on the PR with `@claude review this pull request.` The comment must start with `@claude review`: Claude ignores one that begins with anything else. Claude's review is the
+2. **Ask Claude to review.** Comment on the PR with `@claude review this pull request.` The comment must start with `@claude review`: Claude ignores one that begins with anything else, so the `pr_comment` tool refuses a comment that mentions `@claude` without starting that way. Claude's review is the
    first review a PR has to pass.
 3. **Watch for the review.** An agent starts a review watcher (`pr_watch` with `review`); a person just waits for the
    notification. The review arrives as comments on the code and a review decision.

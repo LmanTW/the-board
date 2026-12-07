@@ -4,6 +4,8 @@
 
 First public release.
 
+- `pr_comment` refuses a comment that mentions `@claude` without starting with `@claude review`, and `pr_reply` refuses
+  to ask for a review at all, because Claude ignores both.
 - Roadmap of tasks with agent names, attached PRs, statuses and an archive. `task_list` gives an agent the whole
   roadmap with its own name, its tasks marked "(you)" and the owner of every other task. A task, active or not, can be deleted from
   its menu after a confirmation; its subtasks and its PR rows go with it and the PRs' watchers stop.

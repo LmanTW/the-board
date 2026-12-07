@@ -4,7 +4,7 @@ import { normalizeTaskId } from "../tasks.js"
 import type { WatchKind } from "../watch.js"
 import { text, urlProperty, type Editor, type Services } from "./context.js"
 import { untracked, withAuto, type SyncPr } from "./sync.js"
-import { REVIEW_REQUEST, type StartWatch } from "./watcher.js"
+import { REVIEW_REQUEST, reviewRequestProblem, type StartWatch } from "./watcher.js"
 
 const stateHelp = STATES.map((s) => `- ${s.id}: ${s.description}`).join("\n")
 
@@ -139,6 +139,8 @@ export function registerPrTools(editor: Editor, { ctx, tasks, sessionInfo, optio
     },
     execute: async (input, context) => {
       const args = input as { url: string; body: string }
+      const problem = reviewRequestProblem(args.body)
+      if (problem) throw new Error(problem)
       const link = await commentOnPr(args.url, args.body)
       const synced = await syncPr(args.url, context.sessionID, { optional: true })
       return text(withAuto([`Commented: ${link}`, "", describe(synced.info, synced.state)].join("\n") + untracked(synced.tracked), synced))
@@ -234,6 +236,9 @@ export function registerPrTools(editor: Editor, { ctx, tasks, sessionInfo, optio
     },
     execute: async (input, context) => {
       const args = input as { url: string; thread: string; body: string; resolve?: boolean }
+      // A reply in a thread cannot start a review: Claude reads comments on the PR, not replies. Ask with pr_comment.
+      if (/(^|[^\w@/])@claude(?![\w-])/i.test(args.body))
+        throw new Error('Do not ask Claude for a review in a thread reply: Claude does not act on it. Answer the thread without "@claude", then ask for the review with pr_comment, starting the comment with "@claude review".')
       const reply = await replyToThread(args.url, args.thread, args.body, args.resolve === true)
       const { info, state, tracked } = await syncPr(args.url, context.sessionID, { optional: true })
       return text(
