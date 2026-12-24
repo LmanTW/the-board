@@ -2,12 +2,11 @@ import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { Plugin } from "@opencode/plugin"
 import { projectEnvFile, queueSingleton } from "./queue.js"
-import { parsePr, prInfo } from "./github.js"
+import { parsePr } from "./github.js"
 import { ToolTracker } from "./busy.js"
 import { RAW_PR_MESSAGE, rawPrCommand } from "./guard.js"
-import { watchMessage } from "./watch-rules.js"
 import { createSyncPr, withAuto } from "./tools/sync.js"
-import { createStartWatch, nextWatch } from "./tools/watcher.js"
+import { PrWatchers, SnapshotStore } from "./pr-watchers.js"
 import { registerAskTool } from "./tools/ask.js"
 import { registerPrTools } from "./tools/pr.js"
 import { registerQueueTools } from "./tools/queue.js"
@@ -18,6 +17,7 @@ import { QuestionStore, wakeText } from "./questions.js"
 import { TheBoard } from "./rpc.js"
 import { STATES } from "./states.js"
 import { BoardStore } from "./store.js"
+import { buildAgents, runningJobs, type SessionTimes } from "./agents.js"
 import { TaskStore, deletionScope, normalizeTaskId, roadmapReminder, staleTasks } from "./tasks.js"
 import { installBoardRoute } from "./web/serve-hook.js"
 
@@ -42,17 +42,38 @@ export default Plugin.define({
     const sessionInfo = async (sessionID: string) =>
       (await ctx.session.get({ sessionID }).catch(() => undefined)) as { title?: string; directory?: string } | undefined
 
+    // When each named session last did something. The board asks every 5 seconds, so a short cache keeps it to one
+    // lookup per session per few seconds however many boards are open.
+    const timesCache = new Map<string, { at: number; value: SessionTimes | null | undefined }>()
+    const sessionTimes = async (sessionID: string) => {
+      const cached = timesCache.get(sessionID)
+      if (cached && Date.now() - cached.at < 4_000) return cached.value
+      let value: SessionTimes | null | undefined
+      try {
+        value = ((await ctx.session.get({ sessionID })) as { time?: SessionTimes }).time ?? {}
+      } catch (error) {
+        value = /not.?found/i.test(`${(error as { _tag?: string })?._tag ?? ""} ${error instanceof Error ? error.message : ""}`) ? null : undefined
+      }
+      timesCache.set(sessionID, { at: Date.now(), value })
+      return value
+    }
+
     const registration = await ctx.rpc.register(TheBoard, {
-      list: async () => ({
-        states: STATES.map((s) => ({ ...s })),
-        entries: await store.list(),
-        tasks: await (async () => {
-          const named = await names.all()
-          return (await tasks.list()).map((t) => ({ ...t, agent: t.archived ? null : (t.sessionID && named[t.sessionID]) || null }))
-        })(),
-        questions: await questions.list(),
-        queue: queue.snapshot(projectID),
-      }),
+      list: async () => {
+        const named = await names.all()
+        const [allTasks, entries] = await Promise.all([tasks.list(), store.list()])
+        const queueSnapshot = queue.snapshot(projectID)
+        const times: Record<string, SessionTimes | null | undefined> = {}
+        await Promise.all(Object.keys(named).map(async (id) => void (times[id] = await sessionTimes(id))))
+        return {
+          states: STATES.map((s) => ({ ...s })),
+          entries,
+          tasks: allTasks.map((t) => ({ ...t, agent: t.archived ? null : (t.sessionID && named[t.sessionID]) || null })),
+          questions: await questions.list(),
+          agents: buildAgents({ names: named, tasks: allTasks, entries, times, running: runningJobs(queueSnapshot.jobs), now: Date.now() }),
+          queue: queueSnapshot,
+        }
+      },
       remove: async (input) => {
         await store.remove((input as { url: string }).url)
         notify()
@@ -80,8 +101,6 @@ export default Plugin.define({
       deleteTask: async (input) => {
         const id = normalizeTaskId((input as { id: string }).id)
         const { prs } = deletionScope(await tasks.list(), await store.list(), id)
-        const urls = new Set(prs.map((e) => parsePr(e.url).url))
-        queue.stopTagged(projectID, (tag) => tag.kind === "pr-watch" && urls.has(tag.url))
         for (const entry of prs) await store.remove(entry.url)
         if (!(await tasks.remove(id, { force: true }))) throw new Error(`unknown task "${id}"`)
         notify()
@@ -212,23 +231,19 @@ export default Plugin.define({
     })()
 
     const syncPr = createSyncPr({ store, tasks, notify })
-    const startWatch = createStartWatch({ ctx, queue, projectID, sessionInfo }, syncPr)
-
-    const detachFinish = queue.onFinish(projectID, async (job, result) => {
-      if (job.tag.kind !== "pr-watch") return
-      if (result.cancelled) return null
-      const synced = await syncPr(job.tag.url, job.sessionID, { optional: true }).catch(() => undefined)
-      if (!synced) return
-      const ended = result.timedOut ? "timeout" : result.lost || result.exitCode === null ? "lost" : result.exitCode !== 0 ? "lost" : undefined
-      const message = withAuto(watchMessage(job.tag.watch ?? "ci", synced.info, synced.state, Math.round(result.ranMs / 60000), ended), synced)
-      // An approval is the one hand-off that needs no decision: start the next watcher for the agent.
-      if (!ended && job.tag.watch === "review" && synced.info.review === "APPROVED") {
-        const next = nextWatch(synced.info)
-        const started = next ? await startWatch(job.tag.url, next, job.sessionID).catch(() => undefined) : undefined
-        if (started?.status === "started") return `${message}\n\nThe ${next} watcher was started for you (${started.id}). Do not start it again.`
-      }
-      return message
+    // Every PR on the board is watched until it is merged or closed (see pr-watchers.ts). What happens to it is delivered
+    // through the queue, which merges everything for one session into one prompt.
+    const snapshots = new SnapshotStore(ctx.storage, `pr-snapshots/${projectID}`)
+    const prWatchers = new PrWatchers({
+      entries: () => store.list(),
+      snapshots,
+      deliver: (item) => queue.deliver({ ...item, projectID }),
+      sync: (url, sessionID) => syncPr(url, sessionID, { optional: true }),
+      notify,
     })
+    // Jobs of the old design, restored from the queue's state file: the PR watcher has taken over, so they just stop.
+    queue.stopTagged(projectID, (tag) => tag.kind === "pr-watch")
+    prWatchers.start()
 
     const rawGuards = await Promise.all([
       ctx.tool.hook("execute.before", (event) => {
@@ -256,41 +271,6 @@ export default Plugin.define({
             if (event.system.some((part) => part.text.includes(AGENTS_MARKER))) return
             event.system.push({ type: "text", text: AGENTS })
           })
-
-    // A PR with no watcher running would never tell its agent that it moved on, and agents that only
-    // say they will start one do not. So the board starts it: the review watcher until the PR is
-    // approved, then CI, then the merge. This runs when a session goes idle and, because that hook
-    // does not run after an interrupted or failed turn, on a timer for every PR on the board.
-    const ensuring = new Set<string>()
-    const blockedUntil = new Map<string, number>()
-    const ensureWatch = async (entry: { url: string; sessionID: string | null }) => {
-      if (!entry.sessionID) return
-      const url = parsePr(entry.url).url
-      if (ensuring.has(url) || (blockedUntil.get(url) ?? 0) > Date.now()) return
-      if (queue.watching(projectID).some((t) => t.kind === "pr-watch" && t.url === url)) return
-      ensuring.add(url)
-      try {
-        const next = nextWatch(await prInfo(url))
-        const started = next ? await startWatch(url, next, entry.sessionID) : undefined
-        if (started?.status !== "started") blockedUntil.set(url, Date.now() + 5 * 60_000)
-      } finally {
-        ensuring.delete(url)
-      }
-    }
-    const sweep = async () => {
-      for (const entry of await store.list()) await ensureWatch(entry).catch(() => undefined)
-    }
-    const sweeper = setInterval(() => void sweep().catch(() => undefined), 60_000)
-    sweeper.unref?.()
-    setTimeout(() => void sweep().catch(() => undefined), 5_000).unref?.()
-    const idle = await ctx.session
-      .hook("experimental.idle", async (event) => {
-        blockedUntil.clear()
-        await within(2000, (async () => {
-          for (const entry of (await store.list()).filter((e) => e.sessionID === event.sessionID)) await ensureWatch(entry)
-        })().catch(() => undefined))
-      })
-      .catch(() => undefined)
 
     const sessionExists = async (sessionID: string) => {
       try {
@@ -330,7 +310,7 @@ export default Plugin.define({
     const services: Services = { ctx, options, projectID, queue, store, questions, tasks, names, envFile, notify, sessionInfo }
     await ctx.tool.transform((editor) => {
       registerTaskTools(editor, services)
-      registerPrTools(editor, services, syncPr, startWatch)
+      registerPrTools(editor, services, syncPr, prWatchers)
       registerAskTool(editor, services)
       registerQueueTools(editor, services)
     })
@@ -341,12 +321,10 @@ export default Plugin.define({
     return () => {
       boardRoute?.dispose()
       clearInterval(retry)
-      clearInterval(sweeper)
+      prWatchers.stop()
       userActive.abort()
-      detachFinish()
       for (const guard of rawGuards) void guard.dispose()
       void rules?.dispose()
-      void idle?.dispose()
       for (const hook of toolTracking) void hook.dispose()
       void naming?.dispose()
       void keepName?.dispose()

@@ -1,14 +1,14 @@
 import { commentOnPr, closePr, conversations, createPr, describe, editPr, parsePr, replyToThread, viewPr } from "../github.js"
 import { STATES, STATE_IDS, type StateID } from "../states.js"
 import { normalizeTaskId } from "../tasks.js"
-import type { WatchKind } from "../watch.js"
 import { text, urlProperty, type Editor, type Services } from "./context.js"
 import { untracked, withAuto, type SyncPr } from "./sync.js"
-import { REVIEW_REQUEST, reviewRequestProblem, type StartWatch } from "./watcher.js"
+import { REVIEW_REQUEST, reviewRequestProblem } from "./watcher.js"
+import type { PrWatchers } from "../pr-watchers.js"
 
 const stateHelp = STATES.map((s) => `- ${s.id}: ${s.description}`).join("\n")
 
-export function registerPrTools(editor: Editor, { ctx, tasks, sessionInfo, options }: Services, syncPr: SyncPr, startWatch: StartWatch) {
+export function registerPrTools(editor: Editor, { ctx, tasks, sessionInfo, options }: Services, syncPr: SyncPr, watchers: PrWatchers) {
   const reviewRequest = options.reviewRequest === undefined ? REVIEW_REQUEST : options.reviewRequest
   const asksForReview = typeof reviewRequest === "string" && reviewRequest.trim() !== ""
   editor.add({
@@ -17,11 +17,11 @@ export function registerPrTools(editor: Editor, { ctx, tasks, sessionInfo, optio
     description: [
       "Open a pull request with gh and put it on this project's board. Use this instead of `gh pr create`.",
       "Push the branch first. Every PR belongs to a task: create the task with task_update first and pass its id.",
-      "The board reads the PR's title and state from GitHub itself and keeps them in sync through pr_status and pr_watch: you do not report them.",
+      "The board reads the PR's title and state from GitHub itself and keeps them in sync by itself: you do not report them.",
       "Give `note` a short description for the board (one or two sentences: what the PR does, or what you are waiting on); it stays empty otherwise.",
       asksForReview
-        ? `The review cycle starts by itself: when the PR has no merge conflicts, this tool comments "${reviewRequest}" and starts the review watcher, so you do not.`
-        : "When the PR has no merge conflicts, this tool starts the review watcher by itself, so you do not.",
+        ? `The review cycle starts by itself: when the PR has no merge conflicts, this tool comments "${reviewRequest}". The PR is watched from then on: everything that happens to it (comments, reviews, review status, CI, conflicts, merged, closed) arrives as a new message, so you start no watcher.`
+        : "The PR is watched from then on: everything that happens to it (comments, reviews, review status, CI, conflicts, merged, closed) arrives as a new message, so you start no watcher.",
     ].join(" "),
     input: {
       type: "object",
@@ -50,10 +50,6 @@ export function registerPrTools(editor: Editor, { ctx, tasks, sessionInfo, optio
       const { info, state } = opened
       const lines = [`Opened ${describe(info, state)}`, ""]
       if (opened.auto) lines.push(opened.auto, "")
-      if (info.mergeable === "CONFLICTING") {
-        lines.push("The PR has merge conflicts, so the review cycle was not started. Resolve them, push, and check with pr_status; the review starts once it is conflict-free.")
-        return text(lines.join("\n"))
-      }
       if (asksForReview) {
         try {
           await commentOnPr(url, reviewRequest as string)
@@ -62,12 +58,11 @@ export function registerPrTools(editor: Editor, { ctx, tasks, sessionInfo, optio
           lines.push(`Could not post the review request (${error instanceof Error ? error.message : String(error)}): post it yourself with pr_comment.`)
         }
       }
-      const watch = await startWatch(url, "review", context.sessionID).catch(() => undefined)
+      watchers.hurry(url)
       lines.push(
-        watch?.status === "started"
-          ? `Watching review as ${watch.id}; its result arrives as a new message. Nothing more to start now: carry on with other work, or end your turn.`
-          : 'The review watcher could not be started: call pr_watch with watch "review".',
+        "The PR is watched from now on: everything that happens to it (comments, reviews, review status, CI, conflicts, and when it is merged or closed) arrives as a new message. Nothing to start; carry on with other work, or end your turn.",
       )
+      if (info.mergeable === "CONFLICTING") lines.push("It has merge conflicts with its base: resolve them, push and check with pr_status.")
       return text(lines.join("\n"))
     },
   })
@@ -243,52 +238,6 @@ export function registerPrTools(editor: Editor, { ctx, tasks, sessionInfo, optio
       const { info, state, tracked } = await syncPr(args.url, context.sessionID, { optional: true })
       return text(
         [`Replied${reply.resolved ? " and resolved the thread" : ""}: ${reply.link}`, "", describe(info, state)].join("\n") + untracked(tracked),
-      )
-    },
-  })
-
-  editor.add({
-    name: "pr_watch",
-    options: { codemode: false },
-    description: [
-      "Watch a pull request in the background until something happens. It runs as a queue job (weight watch, no queue slot) that polls GitHub,",
-      "so the session is not blocked: keep working, and the result arrives later as a new message. The board row is updated when you call it and again when it finishes.",
-      'watch "ci": finishes when every check has finished (the message says pass or fail, or none if no checks ever appeared). It throws an error while a run is waiting for someone to approve it, because that never finishes by itself.',
-      'Watching "ci" or "merge" throws an error while the PR has merge conflicts: resolve them first.',
-      'watch "review": finishes on new review activity from someone else: a new review or comment, or a change of the review decision (including a reviewer requesting changes, even when the repository does not require reviews).',
-      'Every watcher also finishes when the PR is merged or closed, and none is started for a PR that is already closed.',
-      'watch "merge": finishes when the PR is merged or closed, or when it gets a merge conflict. It throws an error while CI is still running or has failed, while a required approval is missing, or while changes are requested: watch "ci" and "review" first, and start the merge watch once the PR is green and approved.',
-      "A watcher is never killed for being old: after 60 minutes without any user action (in the CLI, web or app) it pauses, stays in the queue as paused, and resumes for another 60 minutes on the next user action.",
-      "A new watcher of the same kind on the same PR replaces the old one. Stop one early with queue_cancel, and see yours with queue_status.",
-    ].join(" "),
-    input: {
-      type: "object",
-      properties: {
-        url: urlProperty,
-        watch: { enum: ["ci", "review", "merge"] },
-        intervalSec: { type: "number", description: "Seconds between checks. Default 30, at least 10." },
-        pauseAfterSec: {
-          type: "number",
-          description:
-            "Pause the watcher after this many seconds without any user action. It stays in the queue and resumes, for another period of this length, on the next user action. Default 3600.",
-        },
-      },
-      required: ["url", "watch"],
-      additionalProperties: false,
-    },
-    execute: async (input, context) => {
-      const args = input as { url: string; watch: WatchKind; intervalSec?: number; pauseAfterSec?: number }
-      const ref = parsePr(args.url)
-      const result = await startWatch(ref.url, args.watch, context.sessionID, args)
-      if (result.status === "closed")
-        return text(`PR #${result.number} is already ${result.state.toLowerCase()}, so there is nothing to watch. No watcher was started, and the PR is no longer on the board.`)
-      if (result.status === "refused") throw new Error(result.message)
-      const synced = await syncPr(ref.url, context.sessionID, { optional: true }).catch(() => undefined)
-      return text(
-        [
-          `Watching ${args.watch} of PR #${result.number} as ${result.id}${result.replaced ? ` (replaced ${result.replaced} older watcher${result.replaced === 1 ? "" : "s"})` : ""}. The session is not blocked: keep working, and the result arrives as a new message. Cancel it with queue_cancel ${result.id} if it is no longer needed.`,
-          synced ? `\n${describe(synced.info, synced.state)}${untracked(synced.tracked)}${synced.auto ? `\n\n${synced.auto}` : ""}` : "",
-        ].join(""),
       )
     },
   })

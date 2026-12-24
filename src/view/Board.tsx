@@ -3,16 +3,18 @@ import { RGBA } from "@opentui/core"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
 import { emptySnapshot, type Snapshot } from "../board.js"
 import { buildRoadmap } from "../roadmap.js"
+import { isActive, lastSeen } from "../agents.js"
 import { canArchive, deletionScope, TASK_STATUSES, type Task } from "../tasks.js"
 import type { BoardHost } from "./host.js"
 
 type Tone = "success" | "warning" | "danger" | "neutral"
-type Tab = "prs" | "questions" | "roadmap"
+type Tab = "prs" | "questions" | "roadmap" | "agents"
 
 const TABS: { id: Tab; label: string; key: string }[] = [
   { id: "prs", label: "PRs", key: "1" },
   { id: "questions", label: "Questions", key: "2" },
   { id: "roadmap", label: "Roadmap", key: "3" },
+  { id: "agents", label: "Agents", key: "4" },
 ]
 
 const [now, setNow] = createSignal(Date.now())
@@ -559,6 +561,10 @@ export function Board(props: { host: BoardHost }) {
     { id: "the-board.tab.right", title: "Board: next tab (right)", bind: "right", hidden: true, run: flip },
     { id: "the-board.tab.left", title: "Board: previous tab (left)", bind: "left", hidden: true, run: () => cycle(-1) },
     { id: "the-board.tab.roadmap", title: "Board: Roadmap", bind: "3", run: () => void setTab("roadmap") },
+    { id: "the-board.tab.agents", title: "Board: Agents", bind: "4", run: () => void setTab("agents") },
+    { id: "the-board.agents.up", title: "Board: previous agent", bind: "up", hidden: true, enabled: onAgents, run: () => void moveAgent(-1) },
+    { id: "the-board.agents.down", title: "Board: next agent", bind: "down", hidden: true, enabled: onAgents, run: () => void moveAgent(1) },
+    { id: "the-board.agents.open", title: "Board: go to the selected agent", bind: "return", hidden: true, enabled: onAgents, run: () => void (agents()[agentIndex()] && openAgent(agents()[agentIndex()])) },
     { id: "the-board.prs.up", title: "Board: previous PR", bind: "up", hidden: true, enabled: onPrs, run: () => void movePr(-1) },
     { id: "the-board.prs.down", title: "Board: next PR", bind: "down", hidden: true, enabled: onPrs, run: () => void movePr(1) },
     {
@@ -608,10 +614,106 @@ export function Board(props: { host: BoardHost }) {
       .filter((g) => g.entries.length > 0),
   )
   const roadmapRows = createMemo(() => buildRoadmap(snapshot().tasks))
+
+  const agents = createMemo(() => snapshot().agents)
+  const [selectedAgent, setSelectedAgent] = createSignal<string | undefined>()
+  const agentIndex = () => {
+    const index = agents().findIndex((a) => a.sessionID === selectedAgent())
+    return index === -1 ? 0 : index
+  }
+  const moveAgent = (delta: number) => {
+    const list = agents()
+    if (list.length === 0) return
+    const next = (agentIndex() + delta + list.length) % list.length
+    setSelectedAgent(list[next].sessionID)
+    queueMicrotask(() => (mainScroll as any)?.scrollChildIntoView?.(`agent-row-${next}`))
+  }
+  const openAgent = (agent: { sessionID: string; name: string }) => openSession(agent.sessionID, agent.name, "")
+  const onAgents = () => tab() === "agents" && !busy() && agents().length > 0
+
+  const Agents = () => (
+    <box flexDirection="column" gap={1}>
+      <Show when={agents().length === 0}>
+        <box border borderStyle="rounded" borderColor={border} paddingLeft={1} paddingRight={1}>
+          <text fg={color("muted")}>No agent is active.</text>
+        </box>
+      </Show>
+      <For each={agents()}>
+        {(agent, index) => {
+          const selected = () => agentIndex() === index()
+          const seen = () => lastSeen(agent, now())
+          return (
+            <box
+              id={`agent-row-${index()}`}
+              border
+              borderStyle="rounded"
+              borderColor={isActive(agent) ? color("success") : selected() ? color("warning") : border}
+              title={` ${agent.name} · ${seen()} `}
+              flexDirection="column"
+              paddingLeft={1}
+              paddingRight={1}
+              backgroundColor={selected() ? theme.selected.background : undefined}
+              onMouseMove={() => setSelectedAgent(agent.sessionID)}
+              onMouseUp={() => openAgent(agent)}
+            >
+              <Show when={agent.tasks.length === 0 && agent.prs.length === 0}>
+                <text fg={color("muted")}>Nothing open.</text>
+              </Show>
+              <Show when={agent.prs.length > 0}>
+                <box border borderStyle="rounded" borderColor={border} bottomTitle={` PRs (${agent.prs.length}) `} flexDirection="column" paddingLeft={1} paddingRight={1}>
+                  <For each={agent.prs}>
+                    {(item) => {
+                      const label = () => snapshot().states.find((s) => s.id === item.state)
+                      return (
+                        <box flexDirection="row">
+                          <text flexShrink={1} wrapMode="none" fg={selected() ? theme.selected.text : base}>
+                            {item.pr ? `#${item.pr} ` : ""}
+                            {clip(item.title, 70)}
+                          </text>
+                          <text flexShrink={0} fg={ramp(label()?.urgency ?? 1)}>
+                            {` (${label()?.label ?? item.state})`}
+                          </text>
+                        </box>
+                      )
+                    }}
+                  </For>
+                </box>
+              </Show>
+              <Show when={agent.tasks.length > 0}>
+                <box border borderStyle="rounded" borderColor={border} bottomTitle={` Tasks (${agent.tasks.length}) `} flexDirection="column" paddingLeft={1} paddingRight={1}>
+                  <For each={agent.tasks}>
+                    {(item) => {
+                      const status = () => TASK_STATUSES.find((s) => s.id === item.status)
+                      return (
+                        <box flexDirection="row">
+                          <text flexShrink={1} wrapMode="none" fg={selected() ? theme.selected.text : base}>
+                            {clip(item.title, 70)}
+                          </text>
+                          <text flexShrink={0} fg={ramp(status()?.urgency ?? 1)}>
+                            {` (${status()?.label ?? item.status})`}
+                          </text>
+                        </box>
+                      )
+                    }}
+                  </For>
+                </box>
+              </Show>
+            </box>
+          )
+        }}
+      </For>
+    </box>
+  )
   const [roadmapWidth, setRoadmapWidth] = createSignal(0)
   const [prsWidth, setPrsWidth] = createSignal(0)
   const badge = (id: Tab) =>
-    id === "prs" ? snapshot().entries.length : id === "questions" ? pending().length : snapshot().tasks.filter((t) => !t.archived).length
+    id === "prs"
+      ? snapshot().entries.length
+      : id === "questions"
+        ? pending().length
+        : id === "agents"
+          ? snapshot().agents.filter(isActive).length
+          : snapshot().tasks.filter((t) => !t.archived).length
 
   const Tabs = () => (
     <box flexDirection="row" gap={1} border={["bottom"]} borderStyle="single" borderColor={border} flexShrink={0}>
@@ -882,7 +984,7 @@ export function Board(props: { host: BoardHost }) {
         <Show
           when={tab() === "roadmap"}
           fallback={
-            <Show when={tab() === "prs"} fallback={<Questions />}>
+            <Show when={tab() === "prs"} fallback={<Show when={tab() === "agents"} fallback={<Questions />}><Agents /></Show>}>
               <Prs />
             </Show>
           }

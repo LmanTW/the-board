@@ -21,6 +21,43 @@ export function snapToDevicePixels(size: number, ratio: number) {
   return floor
 }
 
+/**
+ * The cell for a font whose characters are `advance` CSS pixels wide at `fontSize`: exactly as wide as a whole number
+ * of device pixels (the nearest one), and the font size scaled so a character fills it. Rounding the width up to a size
+ * that is also whole in device pixels instead leaves a gap of up to 30% between characters at some display scales
+ * (1.2x, 1.4x, 1.6x: a 7.8 px character gets a 10 px cell).
+ */
+export function planCell(advance: number, ratio: number, fontSize: number) {
+  const scale = ratio > 0 ? ratio : 1
+  const device = Math.max(1, Math.round(advance * scale))
+  const width = device / scale
+  return { width, device, fontSize: advance > 0 ? (fontSize * width) / advance : fontSize }
+}
+
+/**
+ * Makes `canvas.width` read back the value it was last given. A canvas keeps only whole pixels, and ghostty-web compares
+ * the size it wants with what the canvas reports on every frame; a cell that is a fraction of a CSS pixel never matches
+ * exactly, which would resize and redraw the whole terminal each frame. The canvas itself gets the rounded size.
+ */
+export function keepCanvasSizeExact(canvas: object, prototype: object = Object.getPrototypeOf(canvas)) {
+  for (const name of ["width", "height"] as const) {
+    const native = Object.getOwnPropertyDescriptor(prototype, name)
+    if (!native?.get || !native.set) continue
+    let wanted: number | undefined
+    Object.defineProperty(canvas, name, {
+      configurable: true,
+      get() {
+        const actual = native.get!.call(this) as number
+        return wanted !== undefined && Math.round(wanted) === actual ? wanted : actual
+      },
+      set(value: number) {
+        wanted = value
+        native.set!.call(this, Math.round(value))
+      },
+    })
+  }
+}
+
 export interface Metrics {
   width: number
   height: number
@@ -37,6 +74,7 @@ export function snapMetrics(measured: Metrics, ratio: number): Metrics {
 interface RendererLike {
   metrics: Metrics
   devicePixelRatio: number
+  fontSize?: number
   measureFont(): Metrics
 }
 
@@ -59,12 +97,23 @@ export function alignRenderer(
     watch?: (listener: () => void) => () => void
     /** Runs `fn` every `ms` milliseconds and returns a stop function. Defaults to setInterval. */
     every?: (fn: () => void, ms: number) => () => void
+    /**
+     * Makes the cell exactly as wide as a character instead of rounding it up: `advance(size)` is the width of one
+     * character at `size` CSS pixels, and the renderer's font size is scaled to fill the cell (see planCell).
+     */
+    exactWidth?: { fontSize: number; advance: (fontSize: number) => number }
   } = {},
 ): PixelGrid {
   const currentRatio = options.ratio ?? (() => window.devicePixelRatio || 1)
   const original = renderer.measureFont
+  const exact = options.exactWidth
   renderer.measureFont = function (this: RendererLike) {
-    return snapMetrics(original.call(this), this.devicePixelRatio)
+    if (!exact) return snapMetrics(original.call(this), this.devicePixelRatio)
+    const plan = planCell(exact.advance(exact.fontSize), this.devicePixelRatio, exact.fontSize)
+    this.fontSize = plan.fontSize
+    const measured = original.call(this)
+    const height = snapToDevicePixels(measured.height, this.devicePixelRatio)
+    return { width: plan.width, height, baseline: measured.baseline + Math.floor((height - measured.height) / 2) }
   }
   const refresh = () => {
     const before = renderer.metrics

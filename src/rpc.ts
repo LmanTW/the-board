@@ -180,6 +180,37 @@ const recent = {
   additionalProperties: false,
 } as const
 
+const agent = {
+  type: "object",
+  properties: {
+    sessionID: { type: "string" },
+    name: { type: "string" },
+    busy: { type: "boolean" },
+    running: { type: "number" },
+    lastActive: { type: ["number", "null"] },
+    tasks: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { id: { type: "string" }, title: { type: "string" }, status: { enum: [...TASK_STATUS_IDS] } },
+        required: ["id", "title", "status"],
+        additionalProperties: false,
+      },
+    },
+    prs: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { url: { type: "string" }, pr: { type: ["number", "null"] }, title: { type: "string" }, state: { type: "string" } },
+        required: ["url", "pr", "title", "state"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["sessionID", "name", "busy", "running", "lastActive", "tasks", "prs"],
+  additionalProperties: false,
+} as const
+
 const snapshot = {
   type: "object",
   properties: {
@@ -187,6 +218,7 @@ const snapshot = {
     entries: { type: "array", items: entry },
     tasks: { type: "array", items: task },
     questions: { type: "array", items: question },
+    agents: { type: "array", items: agent },
     queue: {
       type: "object",
       properties: {
@@ -202,7 +234,7 @@ const snapshot = {
       additionalProperties: false,
     },
   },
-  required: ["states", "entries", "tasks", "questions", "queue"],
+  required: ["states", "entries", "tasks", "questions", "agents", "queue"],
   additionalProperties: false,
 } as const
 

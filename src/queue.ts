@@ -585,7 +585,9 @@ export class CommandQueue {
       ...this.recent,
     ].filter((r, i, all) => all.slice(0, i).filter((o) => o.projectID === r.projectID).length < RECENT_LIMIT)
     const finish = job.tag ? this.finishers.get(job.projectID) : undefined
-    if (finish && job.tag) {
+    if (job.tag?.kind === "pr-watch" && !finish) {
+      // A watch job of the old design (one job per CI, review or merge). The PR watcher reports these things now.
+    } else if (finish && job.tag) {
       const tag = job.tag
       const fallback = formatWake(job, result)
       this.save()
@@ -616,6 +618,18 @@ export class CommandQueue {
     if (this.undelivered.some((u) => u.id === job.id)) return
     this.undelivered.push({ id: job.id, projectID: job.projectID, sessionID: job.sessionID, text, at: Date.now() })
     this.save()
+    this.scheduleFlush()
+  }
+
+  /**
+   * Queues a message for a session and keeps it on disk until it is sent, merged with whatever else waits for that
+   * session. For a message nobody else can recreate, such as what happened on a pull request.
+   */
+  deliver(item: { id: string; projectID: string; sessionID: string; text: string }) {
+    if (this.undelivered.some((u) => u.id === item.id)) return
+    this.undelivered.push({ ...item, at: Date.now() })
+    this.save()
+    this.ensureTimer()
     this.scheduleFlush()
   }
 

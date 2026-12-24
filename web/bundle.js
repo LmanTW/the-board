@@ -67353,7 +67353,8 @@ var init_ghostty_web = __esm({
 // browser/fit.ts
 function cellsFor(width, height, cell) {
   if (!(cell.width > 0) || !(cell.height > 0) || !(width > 0) || !(height > 0)) return void 0;
-  return { cols: Math.max(2, Math.floor(width / cell.width)), rows: Math.max(1, Math.floor(height / cell.height)) };
+  const EPSILON2 = 1e-6;
+  return { cols: Math.max(2, Math.floor(width / cell.width + EPSILON2)), rows: Math.max(1, Math.floor(height / cell.height + EPSILON2)) };
 }
 function fitTerminal(terminal, container) {
   const apply = () => {
@@ -67608,6 +67609,30 @@ function snapToDevicePixels(size, ratio) {
   }
   return floor;
 }
+function planCell(advance, ratio, fontSize) {
+  const scale = ratio > 0 ? ratio : 1;
+  const device = Math.max(1, Math.round(advance * scale));
+  const width = device / scale;
+  return { width, device, fontSize: advance > 0 ? fontSize * width / advance : fontSize };
+}
+function keepCanvasSizeExact(canvas, prototype = Object.getPrototypeOf(canvas)) {
+  for (const name2 of ["width", "height"]) {
+    const native = Object.getOwnPropertyDescriptor(prototype, name2);
+    if (!native?.get || !native.set) continue;
+    let wanted;
+    Object.defineProperty(canvas, name2, {
+      configurable: true,
+      get() {
+        const actual = native.get.call(this);
+        return wanted !== void 0 && Math.round(wanted) === actual ? wanted : actual;
+      },
+      set(value) {
+        wanted = value;
+        native.set.call(this, Math.round(value));
+      }
+    });
+  }
+}
 function snapMetrics(measured, ratio) {
   const width = snapToDevicePixels(measured.width, ratio);
   const height = snapToDevicePixels(measured.height, ratio);
@@ -67616,8 +67641,14 @@ function snapMetrics(measured, ratio) {
 function alignRenderer(renderer, options = {}) {
   const currentRatio = options.ratio ?? (() => window.devicePixelRatio || 1);
   const original = renderer.measureFont;
+  const exact = options.exactWidth;
   renderer.measureFont = function() {
-    return snapMetrics(original.call(this), this.devicePixelRatio);
+    if (!exact) return snapMetrics(original.call(this), this.devicePixelRatio);
+    const plan = planCell(exact.advance(exact.fontSize), this.devicePixelRatio, exact.fontSize);
+    this.fontSize = plan.fontSize;
+    const measured = original.call(this);
+    const height = snapToDevicePixels(measured.height, this.devicePixelRatio);
+    return { width: plan.width, height, baseline: measured.baseline + Math.floor((height - measured.height) / 2) };
   };
   const refresh = () => {
     const before = renderer.metrics;
@@ -67898,6 +67929,48 @@ function createStubApi() {
         delivered: false,
         thread: []
       }
+    ],
+    agents: [
+      {
+        sessionID: "ses_1",
+        name: "amber",
+        busy: true,
+        running: 0,
+        lastActive: now,
+        tasks: [{ id: "web-board", title: "Web board", status: "working" }],
+        prs: [{ url: "https://github.com/acme/app/pull/101", pr: 101, title: "Build OpenTUI for WebAssembly", state: "waiting_human" }]
+      },
+      {
+        sessionID: "ses_2",
+        name: "birch",
+        busy: false,
+        running: 0,
+        lastActive: minutes(12),
+        tasks: [{ id: "binding", title: "JS binding over WASM", status: "in_review" }],
+        prs: [{ url: "https://github.com/acme/app/pull/98", pr: 98, title: "Wasm FFI backend for core", state: "waiting_review" }]
+      },
+      {
+        sessionID: "ses_4",
+        name: "dune",
+        busy: false,
+        running: 2,
+        lastActive: now,
+        tasks: [
+          { id: "host", title: "Board host interface", status: "pending" },
+          { id: "docs", title: "Docs for the wasm build", status: "blocked" }
+        ],
+        prs: []
+      },
+      {
+        sessionID: "ses_5",
+        name: "elm",
+        busy: false,
+        running: 0,
+        lastActive: minutes(95),
+        tasks: [],
+        prs: [{ url: "https://github.com/acme/app/pull/95", pr: 95, title: "Board host interface", state: "waiting_ci" }]
+      },
+      { sessionID: "ses_3", name: "cedar", busy: false, running: 0, lastActive: minutes(60 * 5), tasks: [], prs: [] }
     ],
     queue: {
       capacity: 3,
@@ -68218,6 +68291,7 @@ var init_board = __esm({
       entries: [],
       tasks: [],
       questions: [],
+      agents: [],
       queue: { capacity: 0, used: 0, freeMemoryMb: 0, memPercent: 0, cpuPercent: 0, jobs: [], recent: [] }
     };
   }
@@ -68303,6 +68377,25 @@ var init_roadmap = __esm({
       walk(null, []);
       return rows;
     };
+  }
+});
+
+// ../../../../src/agents.ts
+function lastSeen(agent, now3) {
+  if (agent.busy) return "working now";
+  if (agent.running > 0) return agent.running === 1 ? "running a command" : `running ${agent.running} commands`;
+  if (agent.lastActive === null) return "activity unknown";
+  const s = Math.max(0, Math.round((now3 - agent.lastActive) / 1e3));
+  const span = s < 5 ? "just now" : s < 90 ? `${s}s ago` : s < 5400 ? `${Math.round(s / 60)}m ago` : s < 172800 ? `${Math.round(s / 3600)}h ago` : `${Math.round(s / 86400)}d ago`;
+  return span === "just now" ? span : `active ${span}`;
+}
+var STUCK_MS, RECENT_MS, isActive;
+var init_agents = __esm({
+  "../../../../src/agents.ts"() {
+    "use strict";
+    STUCK_MS = 10 * 6e4;
+    RECENT_MS = 24 * 60 * 6e4;
+    isActive = (agent) => agent.busy || agent.running > 0;
   }
 });
 
@@ -69006,6 +69099,32 @@ function Board(props) {
     bind: "3",
     run: () => void setTab("roadmap")
   }, {
+    id: "the-board.tab.agents",
+    title: "Board: Agents",
+    bind: "4",
+    run: () => void setTab("agents")
+  }, {
+    id: "the-board.agents.up",
+    title: "Board: previous agent",
+    bind: "up",
+    hidden: true,
+    enabled: onAgents,
+    run: () => void moveAgent(-1)
+  }, {
+    id: "the-board.agents.down",
+    title: "Board: next agent",
+    bind: "down",
+    hidden: true,
+    enabled: onAgents,
+    run: () => void moveAgent(1)
+  }, {
+    id: "the-board.agents.open",
+    title: "Board: go to the selected agent",
+    bind: "return",
+    hidden: true,
+    enabled: onAgents,
+    run: () => void (agents()[agentIndex()] && openAgent(agents()[agentIndex()]))
+  }, {
     id: "the-board.prs.up",
     title: "Board: previous PR",
     bind: "up",
@@ -69094,100 +69213,276 @@ function Board(props) {
     entries: snapshot().entries.filter((e3) => e3.state === state.id)
   })).filter((g) => g.entries.length > 0));
   const roadmapRows = createMemo(() => buildRoadmap(snapshot().tasks));
+  const agents = createMemo(() => snapshot().agents);
+  const [selectedAgent, setSelectedAgent] = createSignal();
+  const agentIndex = () => {
+    const index = agents().findIndex((a) => a.sessionID === selectedAgent());
+    return index === -1 ? 0 : index;
+  };
+  const moveAgent = (delta) => {
+    const list = agents();
+    if (list.length === 0) return;
+    const next = (agentIndex() + delta + list.length) % list.length;
+    setSelectedAgent(list[next].sessionID);
+    queueMicrotask(() => mainScroll?.scrollChildIntoView?.(`agent-row-${next}`));
+  };
+  const openAgent = (agent) => openSession(agent.sessionID, agent.name, "");
+  const onAgents = () => tab() === "agents" && !busy() && agents().length > 0;
+  const Agents = () => (() => {
+    var _el$34 = createElement("box");
+    setProp(_el$34, "flexDirection", "column");
+    setProp(_el$34, "gap", 1);
+    insert(_el$34, createComponent2(Show, {
+      get when() {
+        return agents().length === 0;
+      },
+      get children() {
+        var _el$35 = createElement("box"), _el$36 = createElement("text");
+        insertNode(_el$35, _el$36);
+        setProp(_el$35, "border", true);
+        setProp(_el$35, "borderStyle", "rounded");
+        setProp(_el$35, "borderColor", border);
+        setProp(_el$35, "paddingLeft", 1);
+        setProp(_el$35, "paddingRight", 1);
+        insertNode(_el$36, createTextNode(`No agent is active.`));
+        effect((_$p) => setProp(_el$36, "fg", color("muted"), _$p));
+        return _el$35;
+      }
+    }), null);
+    insert(_el$34, createComponent2(For, {
+      get each() {
+        return agents();
+      },
+      children: (agent, index) => {
+        const selected = () => agentIndex() === index();
+        const seen = () => lastSeen(agent, now2());
+        return (() => {
+          var _el$38 = createElement("box");
+          setProp(_el$38, "border", true);
+          setProp(_el$38, "borderStyle", "rounded");
+          setProp(_el$38, "flexDirection", "column");
+          setProp(_el$38, "paddingLeft", 1);
+          setProp(_el$38, "paddingRight", 1);
+          setProp(_el$38, "onMouseMove", () => setSelectedAgent(agent.sessionID));
+          setProp(_el$38, "onMouseUp", () => openAgent(agent));
+          insert(_el$38, createComponent2(Show, {
+            get when() {
+              return memo2(() => agent.tasks.length === 0)() && agent.prs.length === 0;
+            },
+            get children() {
+              var _el$39 = createElement("text");
+              insertNode(_el$39, createTextNode(`Nothing open.`));
+              effect((_$p) => setProp(_el$39, "fg", color("muted"), _$p));
+              return _el$39;
+            }
+          }), null);
+          insert(_el$38, createComponent2(Show, {
+            get when() {
+              return agent.prs.length > 0;
+            },
+            get children() {
+              var _el$41 = createElement("box");
+              setProp(_el$41, "border", true);
+              setProp(_el$41, "borderStyle", "rounded");
+              setProp(_el$41, "borderColor", border);
+              setProp(_el$41, "flexDirection", "column");
+              setProp(_el$41, "paddingLeft", 1);
+              setProp(_el$41, "paddingRight", 1);
+              insert(_el$41, createComponent2(For, {
+                get each() {
+                  return agent.prs;
+                },
+                children: (item) => {
+                  const label = () => snapshot().states.find((s) => s.id === item.state);
+                  return (() => {
+                    var _el$43 = createElement("box"), _el$44 = createElement("text"), _el$45 = createElement("text");
+                    insertNode(_el$43, _el$44);
+                    insertNode(_el$43, _el$45);
+                    setProp(_el$43, "flexDirection", "row");
+                    setProp(_el$44, "flexShrink", 1);
+                    setProp(_el$44, "wrapMode", "none");
+                    insert(_el$44, (() => {
+                      var _c$2 = memo2(() => !!item.pr);
+                      return () => _c$2() ? `#${item.pr} ` : "";
+                    })(), null);
+                    insert(_el$44, () => clip(item.title, 70), null);
+                    setProp(_el$45, "flexShrink", 0);
+                    insert(_el$45, () => ` (${label()?.label ?? item.state})`);
+                    effect((_p$) => {
+                      var _v$10 = selected() ? theme.selected.text : base, _v$11 = ramp(label()?.urgency ?? 1);
+                      _v$10 !== _p$.e && (_p$.e = setProp(_el$44, "fg", _v$10, _p$.e));
+                      _v$11 !== _p$.t && (_p$.t = setProp(_el$45, "fg", _v$11, _p$.t));
+                      return _p$;
+                    }, {
+                      e: void 0,
+                      t: void 0
+                    });
+                    return _el$43;
+                  })();
+                }
+              }));
+              effect((_$p) => setProp(_el$41, "bottomTitle", ` PRs (${agent.prs.length}) `, _$p));
+              return _el$41;
+            }
+          }), null);
+          insert(_el$38, createComponent2(Show, {
+            get when() {
+              return agent.tasks.length > 0;
+            },
+            get children() {
+              var _el$42 = createElement("box");
+              setProp(_el$42, "border", true);
+              setProp(_el$42, "borderStyle", "rounded");
+              setProp(_el$42, "borderColor", border);
+              setProp(_el$42, "flexDirection", "column");
+              setProp(_el$42, "paddingLeft", 1);
+              setProp(_el$42, "paddingRight", 1);
+              insert(_el$42, createComponent2(For, {
+                get each() {
+                  return agent.tasks;
+                },
+                children: (item) => {
+                  const status2 = () => TASK_STATUSES.find((s) => s.id === item.status);
+                  return (() => {
+                    var _el$46 = createElement("box"), _el$47 = createElement("text"), _el$48 = createElement("text");
+                    insertNode(_el$46, _el$47);
+                    insertNode(_el$46, _el$48);
+                    setProp(_el$46, "flexDirection", "row");
+                    setProp(_el$47, "flexShrink", 1);
+                    setProp(_el$47, "wrapMode", "none");
+                    insert(_el$47, () => clip(item.title, 70));
+                    setProp(_el$48, "flexShrink", 0);
+                    insert(_el$48, () => ` (${status2()?.label ?? item.status})`);
+                    effect((_p$) => {
+                      var _v$12 = selected() ? theme.selected.text : base, _v$13 = ramp(status2()?.urgency ?? 1);
+                      _v$12 !== _p$.e && (_p$.e = setProp(_el$47, "fg", _v$12, _p$.e));
+                      _v$13 !== _p$.t && (_p$.t = setProp(_el$48, "fg", _v$13, _p$.t));
+                      return _p$;
+                    }, {
+                      e: void 0,
+                      t: void 0
+                    });
+                    return _el$46;
+                  })();
+                }
+              }));
+              effect((_$p) => setProp(_el$42, "bottomTitle", ` Tasks (${agent.tasks.length}) `, _$p));
+              return _el$42;
+            }
+          }), null);
+          effect((_p$) => {
+            var _v$8 = `agent-row-${index()}`, _v$9 = isActive(agent) ? color("success") : selected() ? color("warning") : border, _v$0 = ` ${agent.name} \xB7 ${seen()} `, _v$1 = selected() ? theme.selected.background : void 0;
+            _v$8 !== _p$.e && (_p$.e = setProp(_el$38, "id", _v$8, _p$.e));
+            _v$9 !== _p$.t && (_p$.t = setProp(_el$38, "borderColor", _v$9, _p$.t));
+            _v$0 !== _p$.a && (_p$.a = setProp(_el$38, "title", _v$0, _p$.a));
+            _v$1 !== _p$.o && (_p$.o = setProp(_el$38, "backgroundColor", _v$1, _p$.o));
+            return _p$;
+          }, {
+            e: void 0,
+            t: void 0,
+            a: void 0,
+            o: void 0
+          });
+          return _el$38;
+        })();
+      }
+    }), null);
+    return _el$34;
+  })();
   const [roadmapWidth, setRoadmapWidth] = createSignal(0);
   const [prsWidth, setPrsWidth] = createSignal(0);
-  const badge = (id) => id === "prs" ? snapshot().entries.length : id === "questions" ? pending().length : snapshot().tasks.filter((t2) => !t2.archived).length;
+  const badge = (id) => id === "prs" ? snapshot().entries.length : id === "questions" ? pending().length : id === "agents" ? snapshot().agents.filter(isActive).length : snapshot().tasks.filter((t2) => !t2.archived).length;
   const Tabs = () => (() => {
-    var _el$34 = createElement("box"), _el$35 = createElement("box"), _el$36 = createElement("box"), _el$37 = createElement("text");
-    insertNode(_el$34, _el$35);
-    insertNode(_el$34, _el$36);
-    setProp(_el$34, "flexDirection", "row");
-    setProp(_el$34, "gap", 1);
-    setProp(_el$34, "border", ["bottom"]);
-    setProp(_el$34, "borderStyle", "single");
-    setProp(_el$34, "borderColor", border);
-    setProp(_el$34, "flexShrink", 0);
-    insert(_el$34, createComponent2(For, {
+    var _el$49 = createElement("box"), _el$50 = createElement("box"), _el$51 = createElement("box"), _el$52 = createElement("text");
+    insertNode(_el$49, _el$50);
+    insertNode(_el$49, _el$51);
+    setProp(_el$49, "flexDirection", "row");
+    setProp(_el$49, "gap", 1);
+    setProp(_el$49, "border", ["bottom"]);
+    setProp(_el$49, "borderStyle", "single");
+    setProp(_el$49, "borderColor", border);
+    setProp(_el$49, "flexShrink", 0);
+    insert(_el$49, createComponent2(For, {
       each: TABS,
       children: (item) => {
         const active = () => tab() === item.id;
         const alert = () => item.id === "questions" && pending().length > 0;
         return (() => {
-          var _el$39 = createElement("box"), _el$40 = createElement("text"), _el$41 = createTextNode(`[  `), _el$42 = createTextNode(` `), _el$44 = createElement("text");
-          insertNode(_el$39, _el$40);
-          insertNode(_el$39, _el$44);
-          setProp(_el$39, "flexDirection", "row");
-          setProp(_el$39, "onMouseUp", () => setTab(item.id));
-          insertNode(_el$40, _el$41);
-          insertNode(_el$40, _el$42);
-          insert(_el$40, () => item.key, _el$42);
-          insert(_el$40, () => item.label, null);
-          insert(_el$39, createComponent2(Show, {
+          var _el$54 = createElement("box"), _el$55 = createElement("text"), _el$56 = createTextNode(`[  `), _el$57 = createTextNode(` `), _el$59 = createElement("text");
+          insertNode(_el$54, _el$55);
+          insertNode(_el$54, _el$59);
+          setProp(_el$54, "flexDirection", "row");
+          setProp(_el$54, "onMouseUp", () => setTab(item.id));
+          insertNode(_el$55, _el$56);
+          insertNode(_el$55, _el$57);
+          insert(_el$55, () => item.key, _el$57);
+          insert(_el$55, () => item.label, null);
+          insert(_el$54, createComponent2(Show, {
             get when() {
               return badge(item.id) > 0;
             },
             get children() {
-              var _el$43 = createElement("text");
-              insert(_el$43, () => ` (${badge(item.id)})`);
-              effect((_$p) => setProp(_el$43, "fg", alert() ? color("warning") : color("muted"), _$p));
-              return _el$43;
+              var _el$58 = createElement("text");
+              insert(_el$58, () => ` (${badge(item.id)})`);
+              effect((_$p) => setProp(_el$58, "fg", alert() ? color("warning") : color("muted"), _$p));
+              return _el$58;
             }
-          }), _el$44);
-          insertNode(_el$44, createTextNode(`  ]`));
+          }), _el$59);
+          insertNode(_el$59, createTextNode(`  ]`));
           effect((_p$) => {
-            var _v$8 = active() ? theme.action : color("muted"), _v$9 = active() ? theme.action : color("muted");
-            _v$8 !== _p$.e && (_p$.e = setProp(_el$40, "fg", _v$8, _p$.e));
-            _v$9 !== _p$.t && (_p$.t = setProp(_el$44, "fg", _v$9, _p$.t));
+            var _v$14 = active() ? theme.action : color("muted"), _v$15 = active() ? theme.action : color("muted");
+            _v$14 !== _p$.e && (_p$.e = setProp(_el$55, "fg", _v$14, _p$.e));
+            _v$15 !== _p$.t && (_p$.t = setProp(_el$59, "fg", _v$15, _p$.t));
             return _p$;
           }, {
             e: void 0,
             t: void 0
           });
-          return _el$39;
+          return _el$54;
         })();
       }
-    }), _el$35);
-    setProp(_el$35, "flexGrow", 1);
-    insertNode(_el$36, _el$37);
-    setProp(_el$36, "flexDirection", "row");
-    setProp(_el$36, "paddingRight", 1);
-    insertNode(_el$37, createTextNode(`tab switch \xB7 esc close`));
-    effect((_$p) => setProp(_el$37, "fg", color("muted"), _$p));
-    return _el$34;
+    }), _el$50);
+    setProp(_el$50, "flexGrow", 1);
+    insertNode(_el$51, _el$52);
+    setProp(_el$51, "flexDirection", "row");
+    setProp(_el$51, "paddingRight", 1);
+    insertNode(_el$52, createTextNode(`tab switch \xB7 esc close`));
+    effect((_$p) => setProp(_el$52, "fg", color("muted"), _$p));
+    return _el$49;
   })();
   const Prs = () => (() => {
-    var _el$46 = createElement("box");
-    setProp(_el$46, "flexDirection", "column");
-    setProp(_el$46, "gap", 1);
-    insert(_el$46, createComponent2(Show, {
+    var _el$61 = createElement("box");
+    setProp(_el$61, "flexDirection", "column");
+    setProp(_el$61, "gap", 1);
+    insert(_el$61, createComponent2(Show, {
       get when() {
         return groups().length === 0;
       },
       get children() {
-        var _el$47 = createElement("box"), _el$48 = createElement("text");
-        insertNode(_el$47, _el$48);
-        setProp(_el$47, "border", true);
-        setProp(_el$47, "borderStyle", "rounded");
-        setProp(_el$47, "borderColor", border);
-        setProp(_el$47, "paddingLeft", 1);
-        setProp(_el$47, "paddingRight", 1);
-        insertNode(_el$48, createTextNode(`No active PR.`));
-        effect((_$p) => setProp(_el$48, "fg", color("muted"), _$p));
-        return _el$47;
+        var _el$62 = createElement("box"), _el$63 = createElement("text");
+        insertNode(_el$62, _el$63);
+        setProp(_el$62, "border", true);
+        setProp(_el$62, "borderStyle", "rounded");
+        setProp(_el$62, "borderColor", border);
+        setProp(_el$62, "paddingLeft", 1);
+        setProp(_el$62, "paddingRight", 1);
+        insertNode(_el$63, createTextNode(`No active PR.`));
+        effect((_$p) => setProp(_el$63, "fg", color("muted"), _$p));
+        return _el$62;
       }
     }), null);
-    insert(_el$46, createComponent2(For, {
+    insert(_el$61, createComponent2(For, {
       get each() {
         return groups();
       },
       children: (group) => (() => {
-        var _el$50 = createElement("box");
-        setProp(_el$50, "border", true);
-        setProp(_el$50, "borderStyle", "rounded");
-        setProp(_el$50, "flexDirection", "column");
-        setProp(_el$50, "paddingLeft", 1);
-        setProp(_el$50, "paddingRight", 1);
-        insert(_el$50, createComponent2(For, {
+        var _el$65 = createElement("box");
+        setProp(_el$65, "border", true);
+        setProp(_el$65, "borderStyle", "rounded");
+        setProp(_el$65, "flexDirection", "column");
+        setProp(_el$65, "paddingLeft", 1);
+        setProp(_el$65, "paddingRight", 1);
+        insert(_el$65, createComponent2(For, {
           get each() {
             return group.entries;
           },
@@ -69198,56 +69493,56 @@ function Board(props) {
             const selected = () => prList()[prIndex()]?.url === entry.url;
             const fg2 = () => selected() ? theme.selected.text : base;
             return (() => {
-              var _el$51 = createElement("box"), _el$53 = createElement("box"), _el$54 = createElement("text"), _el$55 = createElement("text");
-              insertNode(_el$51, _el$53);
-              setProp(_el$51, "flexDirection", "column");
-              setProp(_el$51, "onMouseMove", () => setSelectedPr(entry.url));
-              setProp(_el$51, "onMouseUp", () => void pick(entry));
-              insert(_el$51, createComponent2(Show, {
+              var _el$66 = createElement("box"), _el$68 = createElement("box"), _el$69 = createElement("text"), _el$70 = createElement("text");
+              insertNode(_el$66, _el$68);
+              setProp(_el$66, "flexDirection", "column");
+              setProp(_el$66, "onMouseMove", () => setSelectedPr(entry.url));
+              setProp(_el$66, "onMouseUp", () => void pick(entry));
+              insert(_el$66, createComponent2(Show, {
                 get when() {
                   return index() > 0;
                 },
                 get children() {
-                  var _el$52 = createElement("box");
-                  setProp(_el$52, "border", ["top"]);
-                  setProp(_el$52, "borderStyle", "single");
-                  setProp(_el$52, "borderColor", border);
-                  return _el$52;
+                  var _el$67 = createElement("box");
+                  setProp(_el$67, "border", ["top"]);
+                  setProp(_el$67, "borderStyle", "single");
+                  setProp(_el$67, "borderColor", border);
+                  return _el$67;
                 }
-              }), _el$53);
-              insertNode(_el$53, _el$54);
-              insertNode(_el$53, _el$55);
+              }), _el$68);
+              insertNode(_el$68, _el$69);
+              insertNode(_el$68, _el$70);
               use((el) => {
                 el.onSizeChange = () => el.width > 0 && setPrsWidth(el.width);
                 if (el.width > 0) setPrsWidth(el.width);
-              }, _el$53);
-              setProp(_el$53, "flexDirection", "row");
-              setProp(_el$53, "justifyContent", "space-between");
-              setProp(_el$53, "gap", 2);
-              setProp(_el$54, "flexShrink", 1);
-              setProp(_el$54, "wrapMode", "none");
-              insert(_el$54, prefix, null);
-              insert(_el$54, () => clip(entry.title, titleMax()), null);
-              setProp(_el$55, "flexShrink", 0);
-              insert(_el$55, agoText);
-              insert(_el$51, createComponent2(Show, {
+              }, _el$68);
+              setProp(_el$68, "flexDirection", "row");
+              setProp(_el$68, "justifyContent", "space-between");
+              setProp(_el$68, "gap", 2);
+              setProp(_el$69, "flexShrink", 1);
+              setProp(_el$69, "wrapMode", "none");
+              insert(_el$69, prefix, null);
+              insert(_el$69, () => clip(entry.title, titleMax()), null);
+              setProp(_el$70, "flexShrink", 0);
+              insert(_el$70, agoText);
+              insert(_el$66, createComponent2(Show, {
                 get when() {
                   return entry.note;
                 },
                 get children() {
-                  var _el$56 = createElement("text");
-                  setProp(_el$56, "wrapMode", "word");
-                  insert(_el$56, () => entry.note);
-                  effect((_$p) => setProp(_el$56, "fg", color("muted"), _$p));
-                  return _el$56;
+                  var _el$71 = createElement("text");
+                  setProp(_el$71, "wrapMode", "word");
+                  insert(_el$71, () => entry.note);
+                  effect((_$p) => setProp(_el$71, "fg", color("muted"), _$p));
+                  return _el$71;
                 }
               }), null);
               effect((_p$) => {
-                var _v$10 = `pr-row-${prList().findIndex((item) => item.url === entry.url)}`, _v$11 = selected() ? theme.selected.background : void 0, _v$12 = fg2(), _v$13 = selected() ? theme.selected.text : color("muted");
-                _v$10 !== _p$.e && (_p$.e = setProp(_el$51, "id", _v$10, _p$.e));
-                _v$11 !== _p$.t && (_p$.t = setProp(_el$53, "backgroundColor", _v$11, _p$.t));
-                _v$12 !== _p$.a && (_p$.a = setProp(_el$54, "fg", _v$12, _p$.a));
-                _v$13 !== _p$.o && (_p$.o = setProp(_el$55, "fg", _v$13, _p$.o));
+                var _v$18 = `pr-row-${prList().findIndex((item) => item.url === entry.url)}`, _v$19 = selected() ? theme.selected.background : void 0, _v$20 = fg2(), _v$21 = selected() ? theme.selected.text : color("muted");
+                _v$18 !== _p$.e && (_p$.e = setProp(_el$66, "id", _v$18, _p$.e));
+                _v$19 !== _p$.t && (_p$.t = setProp(_el$68, "backgroundColor", _v$19, _p$.t));
+                _v$20 !== _p$.a && (_p$.a = setProp(_el$69, "fg", _v$20, _p$.a));
+                _v$21 !== _p$.o && (_p$.o = setProp(_el$70, "fg", _v$21, _p$.o));
                 return _p$;
               }, {
                 e: void 0,
@@ -69255,45 +69550,45 @@ function Board(props) {
                 a: void 0,
                 o: void 0
               });
-              return _el$51;
+              return _el$66;
             })();
           }
         }));
         effect((_p$) => {
-          var _v$0 = ramp(group.state.urgency), _v$1 = ` ${group.state.label} (${group.entries.length}) `;
-          _v$0 !== _p$.e && (_p$.e = setProp(_el$50, "borderColor", _v$0, _p$.e));
-          _v$1 !== _p$.t && (_p$.t = setProp(_el$50, "title", _v$1, _p$.t));
+          var _v$16 = ramp(group.state.urgency), _v$17 = ` ${group.state.label} (${group.entries.length}) `;
+          _v$16 !== _p$.e && (_p$.e = setProp(_el$65, "borderColor", _v$16, _p$.e));
+          _v$17 !== _p$.t && (_p$.t = setProp(_el$65, "title", _v$17, _p$.t));
           return _p$;
         }, {
           e: void 0,
           t: void 0
         });
-        return _el$50;
+        return _el$65;
       })()
     }), null);
-    return _el$46;
+    return _el$61;
   })();
   const Roadmap = () => (() => {
-    var _el$57 = createElement("box");
-    setProp(_el$57, "flexDirection", "column");
-    insert(_el$57, createComponent2(Show, {
+    var _el$72 = createElement("box");
+    setProp(_el$72, "flexDirection", "column");
+    insert(_el$72, createComponent2(Show, {
       get when() {
         return roadmapRows().length === 0;
       },
       get children() {
-        var _el$58 = createElement("box"), _el$59 = createElement("text");
-        insertNode(_el$58, _el$59);
-        setProp(_el$58, "border", true);
-        setProp(_el$58, "borderStyle", "rounded");
-        setProp(_el$58, "borderColor", border);
-        setProp(_el$58, "paddingLeft", 1);
-        setProp(_el$58, "paddingRight", 1);
-        insertNode(_el$59, createTextNode(`No active task.`));
-        effect((_$p) => setProp(_el$59, "fg", color("muted"), _$p));
-        return _el$58;
+        var _el$73 = createElement("box"), _el$74 = createElement("text");
+        insertNode(_el$73, _el$74);
+        setProp(_el$73, "border", true);
+        setProp(_el$73, "borderStyle", "rounded");
+        setProp(_el$73, "borderColor", border);
+        setProp(_el$73, "paddingLeft", 1);
+        setProp(_el$73, "paddingRight", 1);
+        insertNode(_el$74, createTextNode(`No active task.`));
+        effect((_$p) => setProp(_el$74, "fg", color("muted"), _$p));
+        return _el$73;
       }
     }), null);
-    insert(_el$57, createComponent2(For, {
+    insert(_el$72, createComponent2(For, {
       get each() {
         return roadmapRows();
       },
@@ -69306,68 +69601,68 @@ function Board(props) {
         const agentText = () => row.task.agent && !row.archived ? `${row.task.agent}: ` : "";
         const titleMax = () => roadmapWidth() > 0 ? Math.max(8, roadmapWidth() - row.prefix.length - agentText().length - statusText().length) : 60;
         return (() => {
-          var _el$61 = createElement("box"), _el$63 = createElement("box"), _el$66 = createElement("text"), _el$67 = createElement("text");
-          insertNode(_el$61, _el$63);
-          setProp(_el$61, "flexDirection", "column");
-          insert(_el$61, createComponent2(Show, {
+          var _el$76 = createElement("box"), _el$78 = createElement("box"), _el$81 = createElement("text"), _el$82 = createElement("text");
+          insertNode(_el$76, _el$78);
+          setProp(_el$76, "flexDirection", "column");
+          insert(_el$76, createComponent2(Show, {
             get when() {
               return firstArchived();
             },
             get children() {
-              var _el$62 = createElement("text");
-              setProp(_el$62, "flexShrink", 0);
-              setProp(_el$62, "wrapMode", "none");
-              setProp(_el$62, "fg", treeGray);
-              setProp(_el$62, "marginBottom", 1);
-              insert(_el$62, () => `\u2500\u2500\u2500 Archived ${"\u2500".repeat(Math.max(0, roadmapWidth() - 13))}`);
-              effect((_$p) => setProp(_el$62, "marginTop", roadmapRows().indexOf(row) > 0 ? 1 : 0, _$p));
-              return _el$62;
+              var _el$77 = createElement("text");
+              setProp(_el$77, "flexShrink", 0);
+              setProp(_el$77, "wrapMode", "none");
+              setProp(_el$77, "fg", treeGray);
+              setProp(_el$77, "marginBottom", 1);
+              insert(_el$77, () => `\u2500\u2500\u2500 Archived ${"\u2500".repeat(Math.max(0, roadmapWidth() - 13))}`);
+              effect((_$p) => setProp(_el$77, "marginTop", roadmapRows().indexOf(row) > 0 ? 1 : 0, _$p));
+              return _el$77;
             }
-          }), _el$63);
-          insertNode(_el$63, _el$66);
-          insertNode(_el$63, _el$67);
+          }), _el$78);
+          insertNode(_el$78, _el$81);
+          insertNode(_el$78, _el$82);
           use((el) => {
             el.onSizeChange = () => el.width > 0 && setRoadmapWidth(el.width);
             if (el.width > 0) setRoadmapWidth(el.width);
-          }, _el$63);
-          setProp(_el$63, "flexDirection", "row");
-          setProp(_el$63, "onMouseMove", () => setSelectedTask(row.task.id));
-          setProp(_el$63, "onMouseUp", () => void pickTask(row.task));
-          insert(_el$63, createComponent2(Show, {
+          }, _el$78);
+          setProp(_el$78, "flexDirection", "row");
+          setProp(_el$78, "onMouseMove", () => setSelectedTask(row.task.id));
+          setProp(_el$78, "onMouseUp", () => void pickTask(row.task));
+          insert(_el$78, createComponent2(Show, {
             get when() {
               return row.prefix;
             },
             get children() {
-              var _el$64 = createElement("text");
-              setProp(_el$64, "flexShrink", 0);
-              setProp(_el$64, "fg", treeGray);
-              insert(_el$64, () => row.prefix);
-              return _el$64;
+              var _el$79 = createElement("text");
+              setProp(_el$79, "flexShrink", 0);
+              setProp(_el$79, "fg", treeGray);
+              insert(_el$79, () => row.prefix);
+              return _el$79;
             }
-          }), _el$66);
-          insert(_el$63, createComponent2(Show, {
+          }), _el$81);
+          insert(_el$78, createComponent2(Show, {
             get when() {
               return agentText();
             },
             get children() {
-              var _el$65 = createElement("text");
-              setProp(_el$65, "flexShrink", 0);
-              setProp(_el$65, "fg", treeGray);
-              insert(_el$65, agentText);
-              return _el$65;
+              var _el$80 = createElement("text");
+              setProp(_el$80, "flexShrink", 0);
+              setProp(_el$80, "fg", treeGray);
+              insert(_el$80, agentText);
+              return _el$80;
             }
-          }), _el$66);
-          setProp(_el$66, "flexShrink", 1);
-          setProp(_el$66, "wrapMode", "none");
-          insert(_el$66, () => clip(row.task.title, titleMax()));
-          setProp(_el$67, "flexShrink", 0);
-          insert(_el$67, statusText);
+          }), _el$81);
+          setProp(_el$81, "flexShrink", 1);
+          setProp(_el$81, "wrapMode", "none");
+          insert(_el$81, () => clip(row.task.title, titleMax()));
+          setProp(_el$82, "flexShrink", 0);
+          insert(_el$82, statusText);
           effect((_p$) => {
-            var _v$14 = row.depth === 0 && roadmapRows().indexOf(row) > 0 && !firstArchived() ? 1 : 0, _v$15 = selected() ? theme.selected.background : void 0, _v$16 = fg2(), _v$17 = row.archived ? treeGray : ramp(status2()?.urgency ?? 1);
-            _v$14 !== _p$.e && (_p$.e = setProp(_el$63, "marginTop", _v$14, _p$.e));
-            _v$15 !== _p$.t && (_p$.t = setProp(_el$63, "backgroundColor", _v$15, _p$.t));
-            _v$16 !== _p$.a && (_p$.a = setProp(_el$66, "fg", _v$16, _p$.a));
-            _v$17 !== _p$.o && (_p$.o = setProp(_el$67, "fg", _v$17, _p$.o));
+            var _v$22 = row.depth === 0 && roadmapRows().indexOf(row) > 0 && !firstArchived() ? 1 : 0, _v$23 = selected() ? theme.selected.background : void 0, _v$24 = fg2(), _v$25 = row.archived ? treeGray : ramp(status2()?.urgency ?? 1);
+            _v$22 !== _p$.e && (_p$.e = setProp(_el$78, "marginTop", _v$22, _p$.e));
+            _v$23 !== _p$.t && (_p$.t = setProp(_el$78, "backgroundColor", _v$23, _p$.t));
+            _v$24 !== _p$.a && (_p$.a = setProp(_el$81, "fg", _v$24, _p$.a));
+            _v$25 !== _p$.o && (_p$.o = setProp(_el$82, "fg", _v$25, _p$.o));
             return _p$;
           }, {
             e: void 0,
@@ -69375,63 +69670,63 @@ function Board(props) {
             a: void 0,
             o: void 0
           });
-          return _el$61;
+          return _el$76;
         })();
       }
     }), null);
-    return _el$57;
+    return _el$72;
   })();
   const Questions = () => (() => {
-    var _el$68 = createElement("box");
-    setProp(_el$68, "flexDirection", "column");
-    setProp(_el$68, "gap", 1);
-    insert(_el$68, createComponent2(Show, {
+    var _el$83 = createElement("box");
+    setProp(_el$83, "flexDirection", "column");
+    setProp(_el$83, "gap", 1);
+    insert(_el$83, createComponent2(Show, {
       get when() {
         return pending().length === 0;
       },
       get children() {
-        var _el$69 = createElement("box"), _el$70 = createElement("text");
-        insertNode(_el$69, _el$70);
-        setProp(_el$69, "border", true);
-        setProp(_el$69, "borderStyle", "rounded");
-        setProp(_el$69, "borderColor", border);
-        setProp(_el$69, "paddingLeft", 1);
-        setProp(_el$69, "paddingRight", 1);
-        insertNode(_el$70, createTextNode(`No agent is waiting for you.`));
-        effect((_$p) => setProp(_el$70, "fg", color("muted"), _$p));
-        return _el$69;
+        var _el$84 = createElement("box"), _el$85 = createElement("text");
+        insertNode(_el$84, _el$85);
+        setProp(_el$84, "border", true);
+        setProp(_el$84, "borderStyle", "rounded");
+        setProp(_el$84, "borderColor", border);
+        setProp(_el$84, "paddingLeft", 1);
+        setProp(_el$84, "paddingRight", 1);
+        insertNode(_el$85, createTextNode(`No agent is waiting for you.`));
+        effect((_$p) => setProp(_el$85, "fg", color("muted"), _$p));
+        return _el$84;
       }
     }), null);
-    insert(_el$68, createComponent2(For, {
+    insert(_el$83, createComponent2(For, {
       get each() {
         return pending();
       },
       children: (q2, index) => (() => {
-        var _el$72 = createElement("box"), _el$73 = createElement("text");
-        insertNode(_el$72, _el$73);
-        setProp(_el$72, "border", true);
-        setProp(_el$72, "borderStyle", "rounded");
-        setProp(_el$72, "flexDirection", "column");
-        setProp(_el$72, "paddingLeft", 1);
-        setProp(_el$72, "paddingRight", 1);
-        setProp(_el$72, "onMouseMove", () => setSelectedId(q2.id));
-        setProp(_el$72, "onMouseUp", () => void answerQuestion(q2.id));
-        insert(_el$73, () => q2.context.trim() || "No description.");
+        var _el$87 = createElement("box"), _el$88 = createElement("text");
+        insertNode(_el$87, _el$88);
+        setProp(_el$87, "border", true);
+        setProp(_el$87, "borderStyle", "rounded");
+        setProp(_el$87, "flexDirection", "column");
+        setProp(_el$87, "paddingLeft", 1);
+        setProp(_el$87, "paddingRight", 1);
+        setProp(_el$87, "onMouseMove", () => setSelectedId(q2.id));
+        setProp(_el$87, "onMouseUp", () => void answerQuestion(q2.id));
+        insert(_el$88, () => q2.context.trim() || "No description.");
         effect((_p$) => {
-          var _v$18 = index() === selectedIndex() ? color("warning") : color("muted"), _v$19 = ` ${clip(q2.question, 70)} \xB7 ${age(q2.askedAt)} ago `, _v$20 = color("muted");
-          _v$18 !== _p$.e && (_p$.e = setProp(_el$72, "borderColor", _v$18, _p$.e));
-          _v$19 !== _p$.t && (_p$.t = setProp(_el$72, "title", _v$19, _p$.t));
-          _v$20 !== _p$.a && (_p$.a = setProp(_el$73, "fg", _v$20, _p$.a));
+          var _v$26 = index() === selectedIndex() ? color("warning") : color("muted"), _v$27 = ` ${clip(q2.question, 70)} \xB7 ${age(q2.askedAt)} ago `, _v$28 = color("muted");
+          _v$26 !== _p$.e && (_p$.e = setProp(_el$87, "borderColor", _v$26, _p$.e));
+          _v$27 !== _p$.t && (_p$.t = setProp(_el$87, "title", _v$27, _p$.t));
+          _v$28 !== _p$.a && (_p$.a = setProp(_el$88, "fg", _v$28, _p$.a));
           return _p$;
         }, {
           e: void 0,
           t: void 0,
           a: void 0
         });
-        return _el$72;
+        return _el$87;
       })()
     }), null);
-    return _el$68;
+    return _el$83;
   })();
   const Queue = () => {
     const q2 = () => snapshot().queue;
@@ -69440,148 +69735,148 @@ function Board(props) {
     const open2 = (id, description, sessionID) => openSession(sessionID ?? null, `"${description}" (${id})`, "It was queued before sessions were recorded.");
     const running = () => q2().jobs.filter((job) => job.state === "running").length;
     return (() => {
-      var _el$74 = createElement("box"), _el$75 = createElement("scrollbox"), _el$76 = createElement("box");
-      insertNode(_el$74, _el$75);
-      setProp(_el$74, "border", true);
-      setProp(_el$74, "borderStyle", "rounded");
-      setProp(_el$74, "bottomTitleAlignment", "right");
-      setProp(_el$74, "flexDirection", "column");
-      setProp(_el$74, "paddingLeft", 1);
-      setProp(_el$74, "paddingRight", 1);
-      setProp(_el$74, "flexShrink", 0);
-      insertNode(_el$75, _el$76);
-      use((el) => queueMicrotask(() => el?.scrollTo?.(Infinity)), _el$75);
-      setProp(_el$75, "height", 5);
-      setProp(_el$75, "stickyScroll", true);
-      setProp(_el$75, "stickyStart", "bottom");
-      setProp(_el$75, "contentOptions", {
+      var _el$89 = createElement("box"), _el$90 = createElement("scrollbox"), _el$91 = createElement("box");
+      insertNode(_el$89, _el$90);
+      setProp(_el$89, "border", true);
+      setProp(_el$89, "borderStyle", "rounded");
+      setProp(_el$89, "bottomTitleAlignment", "right");
+      setProp(_el$89, "flexDirection", "column");
+      setProp(_el$89, "paddingLeft", 1);
+      setProp(_el$89, "paddingRight", 1);
+      setProp(_el$89, "flexShrink", 0);
+      insertNode(_el$90, _el$91);
+      use((el) => queueMicrotask(() => el?.scrollTo?.(Infinity)), _el$90);
+      setProp(_el$90, "height", 5);
+      setProp(_el$90, "stickyScroll", true);
+      setProp(_el$90, "stickyStart", "bottom");
+      setProp(_el$90, "contentOptions", {
         minHeight: "100%"
       });
-      setProp(_el$76, "flexGrow", 1);
-      setProp(_el$76, "flexShrink", 1);
-      insert(_el$75, createComponent2(Show, {
+      setProp(_el$91, "flexGrow", 1);
+      setProp(_el$91, "flexShrink", 1);
+      insert(_el$90, createComponent2(Show, {
         get when() {
           return memo2(() => q2().jobs.length === 0)() && q2().recent.length === 0;
         },
         get children() {
-          var _el$77 = createElement("text");
-          insertNode(_el$77, createTextNode(`Idle.`));
-          effect((_$p) => setProp(_el$77, "fg", color("muted"), _$p));
-          return _el$77;
+          var _el$92 = createElement("text");
+          insertNode(_el$92, createTextNode(`Idle.`));
+          effect((_$p) => setProp(_el$92, "fg", color("muted"), _$p));
+          return _el$92;
         }
       }), null);
-      insert(_el$75, createComponent2(For, {
+      insert(_el$90, createComponent2(For, {
         get each() {
           return q2().recent.toReversed();
         },
         children: (r2) => {
           const failed = r2.timedOut || r2.cancelled || r2.exitCode !== 0;
           return (() => {
-            var _el$79 = createElement("box"), _el$80 = createElement("text"), _el$81 = createTextNode(` [`), _el$82 = createTextNode(`] `), _el$83 = createElement("text"), _el$84 = createTextNode(` ago`);
-            insertNode(_el$79, _el$80);
-            insertNode(_el$79, _el$83);
-            setProp(_el$79, "flexDirection", "row");
-            setProp(_el$79, "justifyContent", "space-between");
-            setProp(_el$79, "gap", 2);
-            setProp(_el$79, "onMouseMove", () => setHovered(r2.id));
-            setProp(_el$79, "onMouseOut", () => setHovered(void 0));
-            setProp(_el$79, "onMouseUp", () => open2(r2.id, r2.description, r2.sessionID));
-            insertNode(_el$80, _el$81);
-            insertNode(_el$80, _el$82);
-            setProp(_el$80, "flexGrow", 1);
-            setProp(_el$80, "flexShrink", 1);
-            setProp(_el$80, "wrapMode", "none");
-            insert(_el$80, failed ? "\u2717" : "\u2713", _el$81);
-            insert(_el$80, () => r2.weight, _el$82);
-            insert(_el$80, () => clip(r2.description, 60), null);
-            insert(_el$80, (() => {
-              var _c$2 = memo2(() => !!r2.overBudget);
-              return () => _c$2() ? ` \xB7 over budget (${r2.peakMb} MB, wrong tier)` : "";
+            var _el$94 = createElement("box"), _el$95 = createElement("text"), _el$96 = createTextNode(` [`), _el$97 = createTextNode(`] `), _el$98 = createElement("text"), _el$99 = createTextNode(` ago`);
+            insertNode(_el$94, _el$95);
+            insertNode(_el$94, _el$98);
+            setProp(_el$94, "flexDirection", "row");
+            setProp(_el$94, "justifyContent", "space-between");
+            setProp(_el$94, "gap", 2);
+            setProp(_el$94, "onMouseMove", () => setHovered(r2.id));
+            setProp(_el$94, "onMouseOut", () => setHovered(void 0));
+            setProp(_el$94, "onMouseUp", () => open2(r2.id, r2.description, r2.sessionID));
+            insertNode(_el$95, _el$96);
+            insertNode(_el$95, _el$97);
+            setProp(_el$95, "flexGrow", 1);
+            setProp(_el$95, "flexShrink", 1);
+            setProp(_el$95, "wrapMode", "none");
+            insert(_el$95, failed ? "\u2717" : "\u2713", _el$96);
+            insert(_el$95, () => r2.weight, _el$97);
+            insert(_el$95, () => clip(r2.description, 60), null);
+            insert(_el$95, (() => {
+              var _c$3 = memo2(() => !!r2.overBudget);
+              return () => _c$3() ? ` \xB7 over budget (${r2.peakMb} MB, wrong tier)` : "";
             })(), null);
-            insertNode(_el$83, _el$84);
-            setProp(_el$83, "flexShrink", 0);
-            insert(_el$83, () => age(r2.finishedAt), _el$84);
+            insertNode(_el$98, _el$99);
+            setProp(_el$98, "flexShrink", 0);
+            insert(_el$98, () => age(r2.finishedAt), _el$99);
             effect((_p$) => {
-              var _v$24 = hover(r2.id), _v$25 = failed ? color("danger") : color("success"), _v$26 = color("muted");
-              _v$24 !== _p$.e && (_p$.e = setProp(_el$79, "backgroundColor", _v$24, _p$.e));
-              _v$25 !== _p$.t && (_p$.t = setProp(_el$80, "fg", _v$25, _p$.t));
-              _v$26 !== _p$.a && (_p$.a = setProp(_el$83, "fg", _v$26, _p$.a));
+              var _v$32 = hover(r2.id), _v$33 = failed ? color("danger") : color("success"), _v$34 = color("muted");
+              _v$32 !== _p$.e && (_p$.e = setProp(_el$94, "backgroundColor", _v$32, _p$.e));
+              _v$33 !== _p$.t && (_p$.t = setProp(_el$95, "fg", _v$33, _p$.t));
+              _v$34 !== _p$.a && (_p$.a = setProp(_el$98, "fg", _v$34, _p$.a));
               return _p$;
             }, {
               e: void 0,
               t: void 0,
               a: void 0
             });
-            return _el$79;
+            return _el$94;
           })();
         }
       }), null);
-      insert(_el$75, createComponent2(For, {
+      insert(_el$90, createComponent2(For, {
         get each() {
           return q2().jobs.toSorted((a, b2) => Number(a.state === "running") - Number(b2.state === "running"));
         },
         children: (job) => (() => {
-          var _el$85 = createElement("box"), _el$86 = createElement("text"), _el$87 = createTextNode(`\u25B6 [`), _el$88 = createTextNode(`] `), _el$89 = createElement("text");
-          insertNode(_el$85, _el$86);
-          insertNode(_el$85, _el$89);
-          setProp(_el$85, "flexDirection", "row");
-          setProp(_el$85, "justifyContent", "space-between");
-          setProp(_el$85, "gap", 2);
-          setProp(_el$85, "onMouseMove", () => setHovered(job.id));
-          setProp(_el$85, "onMouseOut", () => setHovered(void 0));
-          setProp(_el$85, "onMouseUp", () => open2(job.id, job.description, job.sessionID));
-          insertNode(_el$86, _el$87);
-          insertNode(_el$86, _el$88);
-          setProp(_el$86, "flexGrow", 1);
-          setProp(_el$86, "flexShrink", 1);
-          setProp(_el$86, "wrapMode", "none");
-          insert(_el$86, () => job.weight, _el$88);
-          insert(_el$86, () => clip(job.description, 60), null);
-          insert(_el$86, (() => {
-            var _c$3 = memo2(() => !!job.paused);
-            return () => _c$3() ? " (paused)" : job.restored ? " (resumed)" : "";
+          var _el$100 = createElement("box"), _el$101 = createElement("text"), _el$102 = createTextNode(`\u25B6 [`), _el$103 = createTextNode(`] `), _el$104 = createElement("text");
+          insertNode(_el$100, _el$101);
+          insertNode(_el$100, _el$104);
+          setProp(_el$100, "flexDirection", "row");
+          setProp(_el$100, "justifyContent", "space-between");
+          setProp(_el$100, "gap", 2);
+          setProp(_el$100, "onMouseMove", () => setHovered(job.id));
+          setProp(_el$100, "onMouseOut", () => setHovered(void 0));
+          setProp(_el$100, "onMouseUp", () => open2(job.id, job.description, job.sessionID));
+          insertNode(_el$101, _el$102);
+          insertNode(_el$101, _el$103);
+          setProp(_el$101, "flexGrow", 1);
+          setProp(_el$101, "flexShrink", 1);
+          setProp(_el$101, "wrapMode", "none");
+          insert(_el$101, () => job.weight, _el$103);
+          insert(_el$101, () => clip(job.description, 60), null);
+          insert(_el$101, (() => {
+            var _c$4 = memo2(() => !!job.paused);
+            return () => _c$4() ? " (paused)" : job.restored ? " (resumed)" : "";
           })(), null);
-          setProp(_el$89, "flexShrink", 0);
-          insert(_el$89, () => age(job.startedAt ?? job.queuedAt));
+          setProp(_el$104, "flexShrink", 0);
+          insert(_el$104, () => age(job.startedAt ?? job.queuedAt));
           effect((_p$) => {
-            var _v$27 = hover(job.id), _v$28 = color("muted"), _v$29 = color("muted");
-            _v$27 !== _p$.e && (_p$.e = setProp(_el$85, "backgroundColor", _v$27, _p$.e));
-            _v$28 !== _p$.t && (_p$.t = setProp(_el$86, "fg", _v$28, _p$.t));
-            _v$29 !== _p$.a && (_p$.a = setProp(_el$89, "fg", _v$29, _p$.a));
+            var _v$35 = hover(job.id), _v$36 = color("muted"), _v$37 = color("muted");
+            _v$35 !== _p$.e && (_p$.e = setProp(_el$100, "backgroundColor", _v$35, _p$.e));
+            _v$36 !== _p$.t && (_p$.t = setProp(_el$101, "fg", _v$36, _p$.t));
+            _v$37 !== _p$.a && (_p$.a = setProp(_el$104, "fg", _v$37, _p$.a));
             return _p$;
           }, {
             e: void 0,
             t: void 0,
             a: void 0
           });
-          return _el$85;
+          return _el$100;
         })()
       }), null);
       effect((_p$) => {
-        var _v$21 = q2().jobs.length ? color("success") : border, _v$22 = ` Queue \xB7 ${running()} running \xB7 ${q2().jobs.length - running()} waiting `, _v$23 = ` CPU ${q2().cpuPercent}% \xB7 RAM ${q2().memPercent}% `;
-        _v$21 !== _p$.e && (_p$.e = setProp(_el$74, "borderColor", _v$21, _p$.e));
-        _v$22 !== _p$.t && (_p$.t = setProp(_el$74, "title", _v$22, _p$.t));
-        _v$23 !== _p$.a && (_p$.a = setProp(_el$74, "bottomTitle", _v$23, _p$.a));
+        var _v$29 = q2().jobs.length ? color("success") : border, _v$30 = ` Queue \xB7 ${running()} running \xB7 ${q2().jobs.length - running()} waiting `, _v$31 = ` CPU ${q2().cpuPercent}% \xB7 RAM ${q2().memPercent}% `;
+        _v$29 !== _p$.e && (_p$.e = setProp(_el$89, "borderColor", _v$29, _p$.e));
+        _v$30 !== _p$.t && (_p$.t = setProp(_el$89, "title", _v$30, _p$.t));
+        _v$31 !== _p$.a && (_p$.a = setProp(_el$89, "bottomTitle", _v$31, _p$.a));
         return _p$;
       }, {
         e: void 0,
         t: void 0,
         a: void 0
       });
-      return _el$74;
+      return _el$89;
     })();
   };
   return (() => {
-    var _el$90 = createElement("box"), _el$91 = createElement("scrollbox");
-    insertNode(_el$90, _el$91);
-    setProp(_el$90, "flexDirection", "column");
-    setProp(_el$90, "height", "100%");
-    setProp(_el$90, "padding", 1);
-    insert(_el$90, createComponent2(Tabs, {}), _el$91);
-    use((el) => mainScroll = el, _el$91);
-    setProp(_el$91, "flexGrow", 1);
-    setProp(_el$91, "flexShrink", 1);
-    insert(_el$91, createComponent2(Show, {
+    var _el$105 = createElement("box"), _el$106 = createElement("scrollbox");
+    insertNode(_el$105, _el$106);
+    setProp(_el$105, "flexDirection", "column");
+    setProp(_el$105, "height", "100%");
+    setProp(_el$105, "padding", 1);
+    insert(_el$105, createComponent2(Tabs, {}), _el$106);
+    use((el) => mainScroll = el, _el$106);
+    setProp(_el$106, "flexGrow", 1);
+    setProp(_el$106, "flexShrink", 1);
+    insert(_el$106, createComponent2(Show, {
       get when() {
         return tab() === "roadmap";
       },
@@ -69591,7 +69886,17 @@ function Board(props) {
             return tab() === "prs";
           },
           get fallback() {
-            return createComponent2(Questions, {});
+            return createComponent2(Show, {
+              get when() {
+                return tab() === "agents";
+              },
+              get fallback() {
+                return createComponent2(Questions, {});
+              },
+              get children() {
+                return createComponent2(Agents, {});
+              }
+            });
           },
           get children() {
             return createComponent2(Prs, {});
@@ -69602,8 +69907,8 @@ function Board(props) {
         return createComponent2(Roadmap, {});
       }
     }));
-    insert(_el$90, createComponent2(Queue, {}), null);
-    return _el$90;
+    insert(_el$105, createComponent2(Queue, {}), null);
+    return _el$105;
   })();
 }
 var TABS, now2, setNow, age, clip, message;
@@ -69623,6 +69928,7 @@ var init_Board = __esm({
     init_solid();
     init_board();
     init_roadmap();
+    init_agents();
     init_tasks();
     TABS = [{
       id: "prs",
@@ -69636,6 +69942,10 @@ var init_Board = __esm({
       id: "roadmap",
       label: "Roadmap",
       key: "3"
+    }, {
+      id: "agents",
+      label: "Agents",
+      key: "4"
     }];
     [now2, setNow] = createSignal(Date.now());
     age = (at) => {
@@ -70200,10 +70510,18 @@ var init_page_board = __esm({
     try {
       step("ghostty");
       await oA();
+      const family = document.body.dataset.boardFont;
+      let fontFamily = "monospace";
+      if (family) {
+        const loaded = await Promise.all(["400", "700"].map((weight) => document.fonts.load(`${weight} 13px "${family}"`))).then((faces) => faces.every((face) => face.length > 0), () => false);
+        if (loaded) fontFamily = `"${family}", monospace`;
+        else step("font");
+      }
       const terminal = new IA({
         cols: 90,
         rows: 32,
         fontSize: 13,
+        fontFamily,
         theme: {
           background: "#0a0a0a",
           foreground: "#eeeeee"
@@ -70212,8 +70530,17 @@ var init_page_board = __esm({
       terminal.open(document.getElementById("terminal"));
       const fit2 = fitTerminal(terminal, document.getElementById("terminal"));
       patchCellGlyphs(terminal.renderer);
+      const measuring = document.createElement("canvas").getContext("2d");
+      keepCanvasSizeExact(terminal.renderer.canvas);
       const pixelGrid = alignRenderer(terminal.renderer, {
-        onChange: () => fit2.apply()
+        onChange: () => fit2.apply(),
+        exactWidth: {
+          fontSize: 13,
+          advance: (size) => {
+            measuring.font = `${size}px ${fontFamily}`;
+            return measuring.measureText("M").width;
+          }
+        }
       });
       fit2.apply();
       step("core");

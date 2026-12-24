@@ -79,7 +79,7 @@ const html = (body: string, status = 200, extra: Record<string, string> = {}) =>
     },
   })
 
-const boardPage = `<!doctype html><meta charset="utf-8"><title>The Board</title><body style="margin:0;background:#0a0a0a;overflow:hidden"><div id="terminal" style="position:fixed;inset:0"></div><pre id="result" style="position:fixed;left:8px;bottom:4px;margin:0;color:#888;font:12px monospace">loading</pre><script type="module" src="/${script}"></script>`
+const boardPage = `<!doctype html><meta charset="utf-8"><title>The Board</title><style>@font-face{font-family:"Board Mono";font-weight:400;font-display:block;src:url("/fonts/commit-mono-400.woff2") format("woff2")}@font-face{font-family:"Board Mono";font-weight:700;font-display:block;src:url("/fonts/commit-mono-700.woff2") format("woff2")}</style><body data-board-font="Board Mono" style="margin:0;background:#0a0a0a;overflow:hidden"><div id="terminal" style="position:fixed;inset:0"></div><pre id="result" style="position:fixed;left:8px;bottom:4px;margin:0;color:#888;font:12px monospace">loading</pre><script type="module" src="/${script}"></script>`
 
 const server = Bun.serve({
   port: Number(port ?? 8123),
@@ -144,6 +144,8 @@ const server = Bun.serve({
 
     if (request.method !== "GET" && request.method !== "HEAD") return new Response("method not allowed", { status: 405 })
     if (path === "/ghostty-vt.wasm") return new Response(Bun.file(ghosttyWasm), { headers: { "content-type": "application/wasm" } })
+    const font = path.match(/^\/fonts\/(commit-mono-(?:400|700)\.woff2)$/)
+    if (font) return new Response(Bun.file(resolve(dir, "fonts", font[1])), { headers: { "content-type": "font/woff2" } })
     if (path === "/opentui.wasm") return new Response(Bun.file(wasm), { headers: { "content-type": "application/wasm" } })
     if (path === "/" || path === "/index.html") return html(boardPage)
     const file = resolve(root, "." + decodeURIComponent(path))

@@ -26,7 +26,7 @@ Options go in the plugin entry of `opencode.jsonc`. Every option is optional.
 | `web`           | `true`                                          | Serve the web board at `/api/board` on the OpenCode server's port.                                    |
 
 The review request starts the review cycle for reviewers that react to a mention, such as the Claude GitHub app. Without
-one, the review watcher still ends when anyone other than you reviews or comments, or when the review decision changes.
+one, the watcher still reports every review and comment from anyone other than you, and every change of the review decision.
 
 ## Command queue
 

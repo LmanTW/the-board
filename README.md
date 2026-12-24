@@ -3,7 +3,7 @@
 # the-board
 
 An [OpenCode](https://opencode.ai) plugin that gives coding agents a shared board: a roadmap, PR tracking with
-automatic review, CI and merge watchers, a human question inbox, and a memory-aware command queue.
+a watcher on every PR, a human question inbox, and a memory-aware command queue.
 
 It is for running several agents at once without losing track of them. Agents work through the board's tools instead of
 raw `gh` and shell, so what you see on the board is what is actually going on.
@@ -17,24 +17,25 @@ raw `gh` and shell, so what you see on the board is what is actually going on.
   task, its PRs and its status. Finished root tasks can be archived, and any task can be deleted from its menu
   (after a confirmation that lists what goes with it).
 - **Pull requests.** `pr_create`, `pr_comment`, `pr_conversations`, `pr_reply`, `pr_edit`, `pr_close`, `pr_view`,
-  `pr_status` and `pr_watch` wrap `gh` and keep the board in sync. Raw `gh pr ...` calls are rejected.
-- **Automatic review cycle.** When an agent opens a PR the board asks for a review (by default it mentions `@claude`)
-  and starts the review watcher. When the PR is approved it starts the CI watcher, then the merge watcher. A PR with
-  no watcher running gets one on a timer, so an agent that only *says* it will start one does not leave a PR
-  unwatched.
+  and `pr_status` wrap `gh` and keep the board in sync. Raw `gh pr ...` calls are rejected.
+- **A watcher on every PR.** A PR is watched from the moment it is on the board until it is merged or closed. The
+  board reports everything that happens to it to the agent that owns it: comments, reviews, review status changes, CI
+  (once, when it settles), merge conflicts, new commits, and when it is merged or closed. When an agent opens a PR the
+  board also asks for a review (by default it mentions `@claude`).
 - **Questions.** `board_ask` puts a question, with options and a recommended answer, in your inbox instead of ending
   the agent's turn with a question in chat. You answer from the board and the agent wakes up with the answer.
 - **Command queue.** `run_queued` runs tests, builds and other heavy commands with a concurrency limit, a free-memory
   check, a per-command memory budget and timeouts. Jobs survive plugin reloads and server restarts, and a background
   job wakes the agent when it finishes.
-- **Wake-ups.** Finished watchers, commands and answered questions arrive as a new message in the session that asked.
+- **Wake-ups.** Everything that happens to a PR, finished commands and answered questions arrive as a new message in the session that asked.
   Everything that is ready for a session within a few seconds (command results, watcher results, answers to
   questions) is sent as one message, and a message is held back while the session is in a tool call.
 - **Agent names.** Every root session gets a unique name (Alma, Arlo, Cleo, ...), freed when the session is deleted,
   so you can tell agents apart on the board.
 - **Terminal and web UI.** A panel in the OpenCode TUI (`/board`) and the same board in a browser, served on the
   OpenCode server's own port. The web board runs on a WebAssembly build of OpenTUI, vendored in this repository
-  ([VENDORED.md](VENDORED.md)).
+  ([VENDORED.md](VENDORED.md)), and draws with its own monospace font ([Commit Mono](https://commitmono.com), OFL), so
+  it looks the same on every system.
 
 ## Requirements
 
@@ -78,14 +79,15 @@ One entry loads every part: the server part (tools and hooks), the TUI part and 
 
 ## Use
 
-Open the board with the `/board` slash command or **Open the board** in the command palette. It has three tabs, on
-`1`, `2` and `3`, and `tab` or the arrow keys switch between them:
+Open the board with the `/board` slash command or **Open the board** in the command palette. It has four tabs, on
+`1` to `4`, and `tab` or the arrow keys switch between them:
 
 | Tab       | Shows                                                                                    |
 | --------- | ---------------------------------------------------------------------------------------- |
 | PRs       | Open pull requests grouped by state (needs human, fixing CI, waiting for review, ...).   |
 | Questions | Questions the agents are waiting for you to answer.                                      |
 | Roadmap   | The task tree, with the agent, the PRs and the status of each task, archived tasks last. |
+| Agents    | Every agent with a PRs box and a Tasks box, and when it was last active ("working now", "active 12m ago"). Select one to go to its session. |
 
 `up` and `down` move the selection, `return` opens it, `escape` or `q` closes the panel. Clicking works too. A PR or
 a task opens a menu with *Go to the session*, *Open the PR in the browser* and *Reveal the task*. Clicking a job in the
@@ -108,7 +110,6 @@ a watcher's message instead of polling. Set `context: false` to leave them out a
 | `pr_create`, `pr_edit`, `pr_close`, `pr_view`                     | Open, change, close and read a PR.                                   |
 | `pr_comment`, `pr_conversations`, `pr_reply`                      | Comment, read review threads, answer and resolve them.               |
 | `pr_status`                                                       | Read CI, review and conflict state, and update the board row.        |
-| `pr_watch`                                                        | Watch a PR for `review`, `ci` or `merge` in the background.          |
 | `board_ask`                                                       | Ask the human a question with options; the answer arrives as a message. |
 | `run_queued`, `queue_status`, `queue_cancel`                      | Run, inspect and cancel queued commands; results arrive as messages.   |
 

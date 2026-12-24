@@ -54,7 +54,22 @@ const FILES: Record<string, { type: string; compress: boolean; open: boolean }> 
   "bundle.js": { type: "text/javascript; charset=utf-8", compress: true, open: true },
   "bundle.js.map": { type: "application/json; charset=utf-8", compress: true, open: false },
   "opentui.wasm": { type: "application/wasm", compress: true, open: true },
+  // The page's monospace font (see web/fonts/LICENSE-OFL.txt), so it looks the same on every system. WOFF2 is already
+  // compressed. Fonts are part of the page, like the script: no data, and a font file cannot carry a sign-in.
+  "fonts/commit-mono-400.woff2": { type: "font/woff2", compress: false, open: true },
+  "fonts/commit-mono-700.woff2": { type: "font/woff2", compress: false, open: true },
+  "fonts/LICENSE-OFL.txt": { type: "text/plain; charset=utf-8", compress: true, open: true },
 }
+
+/** The font the page draws with. A name of our own, so a font of the same name on the system is never picked instead. */
+export const BOARD_FONT = "Board Mono"
+
+const FONT_CSS = [
+  ["400", "normal"],
+  ["700", "bold"],
+]
+  .map(([weight]) => `@font-face{font-family:"${BOARD_FONT}";font-weight:${weight};font-style:normal;font-display:block;src:url("fonts/commit-mono-${weight}.woff2") format("woff2")}`)
+  .join("")
 
 const compress = promisify(gzip)
 
@@ -67,9 +82,11 @@ const SECURITY_HEADERS = {
 export function boardPage(base: string) {
   return (
     `<!doctype html><meta charset="utf-8"><title>The Board</title>` +
-    `<body data-board-base="${base}" style="margin:0;background:#0a0a0a;overflow:hidden">` +
+    `<style>${FONT_CSS}</style>` +
+    `<link rel="preload" as="font" type="font/woff2" crossorigin href="${base}fonts/commit-mono-400.woff2">` +
+    `<body data-board-base="${base}" data-board-font="${BOARD_FONT}" style="margin:0;background:#0a0a0a;overflow:hidden">` +
     `<div id="terminal" style="position:fixed;inset:0"></div>` +
-    `<pre id="result" style="position:fixed;left:8px;bottom:4px;margin:0;color:#888;font:12px monospace">loading</pre>` +
+    `<pre id="result" style="position:fixed;left:8px;bottom:4px;margin:0;color:#888;font:12px ${BOARD_FONT},monospace">loading</pre>` +
     `<script type="module" src="${base}bundle.js"></script>`
   )
 }

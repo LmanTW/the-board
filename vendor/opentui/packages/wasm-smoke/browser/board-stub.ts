@@ -33,6 +33,32 @@ export function createStubApi() {
         status: "pending", answer: null, askedAt: minutes(5), answeredAt: null, thinking: false, delivered: false, thread: [],
       },
     ],
+    agents: [
+      {
+        sessionID: "ses_1", name: "amber", busy: true, running: 0, lastActive: now,
+        tasks: [{ id: "web-board", title: "Web board", status: "working" }],
+        prs: [{ url: "https://github.com/acme/app/pull/101", pr: 101, title: "Build OpenTUI for WebAssembly", state: "waiting_human" }],
+      },
+      {
+        sessionID: "ses_2", name: "birch", busy: false, running: 0, lastActive: minutes(12),
+        tasks: [{ id: "binding", title: "JS binding over WASM", status: "in_review" }],
+        prs: [{ url: "https://github.com/acme/app/pull/98", pr: 98, title: "Wasm FFI backend for core", state: "waiting_review" }],
+      },
+      {
+        sessionID: "ses_4", name: "dune", busy: false, running: 2, lastActive: now,
+        tasks: [
+          { id: "host", title: "Board host interface", status: "pending" },
+          { id: "docs", title: "Docs for the wasm build", status: "blocked" },
+        ],
+        prs: [],
+      },
+      {
+        sessionID: "ses_5", name: "elm", busy: false, running: 0, lastActive: minutes(95),
+        tasks: [],
+        prs: [{ url: "https://github.com/acme/app/pull/95", pr: 95, title: "Board host interface", state: "waiting_ci" }],
+      },
+      { sessionID: "ses_3", name: "cedar", busy: false, running: 0, lastActive: minutes(60 * 5), tasks: [], prs: [] },
+    ],
     queue: {
       capacity: 3, used: 1, freeMemoryMb: 9000, memPercent: 24, cpuPercent: 17,
       jobs: [{ id: "q1", command: "zig build wasm", description: "Rebuild wasm", weight: "heavy", cwd: "/", sessionID: "ses_1", state: "running", queuedAt: minutes(2), startedAt: minutes(2), attempts: 1, restored: false, paused: false, peakMb: 600, budgetMb: 4000 }],

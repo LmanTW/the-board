@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { cellsFor } from "./fit.ts"
+import { planCell } from "./pixel-grid.ts"
 
 describe("cellsFor", () => {
   test("fills the box with whole cells and reserves nothing", () => {
@@ -20,4 +21,11 @@ describe("cellsFor", () => {
     expect(cellsFor(1100, 650, { width: 13, height: NaN })).toBeUndefined()
     expect(cellsFor(0, 650, { width: 13, height: 15 })).toBeUndefined()
   })
+})
+
+test("a container exactly N fractional cells wide holds N columns, at every display scale", () => {
+  for (let ratio = 0.8; ratio <= 3.001; ratio += 0.05) {
+    const width = planCell(7.8, ratio, 13).width
+    for (let cols = 40; cols <= 400; cols++) expect(cellsFor(cols * width, 600, { width, height: 15 })!.cols).toBe(cols)
+  }
 })

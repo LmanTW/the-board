@@ -71,3 +71,21 @@ test("a message for a project that has no plugin instance for over a day is drop
     queue.dispose()
   }
 }, 30_000)
+
+test("a PR watch job of the old design stops without telling the agent anything", async () => {
+  const logDir = mkdtempSync(join(tmpdir(), "board-queue-"))
+  const { CommandQueue } = await import("../src/queue.ts")
+  const queue = new CommandQueue({ logDir, batchMs: 100 })
+  const sent: string[] = []
+  queue.attach("p", async (_session, text) => void sent.push(text))
+  try {
+    queue.runInBackground({ tag: { kind: "pr-watch", url: "https://github.com/o/r/pull/1", watch: "ci" }, command: "sleep 30", wrapped: "sleep 30", description: "Old watcher", weight: "watch", cwd: tmpdir(), sessionID: "ses_x", projectID: "p" })
+    expect(queue.stopTagged("p", (tag) => tag.kind === "pr-watch")).toBe(1)
+    for (const start = Date.now(); queue.snapshot("p").jobs.length > 0 && Date.now() - start < 15_000; ) await new Promise((r) => setTimeout(r, 100))
+    await new Promise((r) => setTimeout(r, 600))
+    expect(queue.snapshot("p").jobs).toHaveLength(0)
+    expect(sent).toEqual([])
+  } finally {
+    queue.dispose()
+  }
+}, 30_000)

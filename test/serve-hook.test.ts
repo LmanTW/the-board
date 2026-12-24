@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import http from "node:http"
-import { mkdtemp, writeFile, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, writeFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { AddressInfo } from "node:net"
@@ -20,6 +20,9 @@ beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), "board-route-"))
   await writeFile(join(dir, "bundle.js"), "console.log('board')")
   await writeFile(join(dir, "opentui.wasm"), Buffer.from([0, 0x61, 0x73, 0x6d]))
+  await mkdir(join(dir, "fonts"))
+  await writeFile(join(dir, "fonts", "commit-mono-400.woff2"), Buffer.from("wOF2-regular"))
+  await writeFile(join(dir, "fonts", "commit-mono-700.woff2"), Buffer.from("wOF2-bold"))
   server = http.createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://localhost")
     if (url.pathname === "/api/info") {
@@ -49,6 +52,50 @@ const get = (path: string, init: RequestInit = {}) => fetch(base + path, { redir
 const signedIn = { headers: { authorization: basic(PASSWORD) } }
 
 describe("board route on the server's own listener", () => {
+  test("the page declares its own font, preloads it and waits for it", async () => {
+    const html = await (await get("/api/board/")).text()
+    expect(html).toContain('font-family:"Board Mono"')
+    expect(html).toContain('src:url("fonts/commit-mono-400.woff2")')
+    expect(html).toContain('src:url("fonts/commit-mono-700.woff2")')
+    expect(html).toContain('<link rel="preload" as="font" type="font/woff2" crossorigin href="/api/board/fonts/commit-mono-400.woff2">')
+    expect(html).toContain('data-board-font="Board Mono"')
+    expect(html).toContain("font-display:block")
+  })
+
+  test("the font files are served without a sign-in, as WOFF2, cached by validator, and nothing else under fonts/ is", async () => {
+    for (const [name, body] of [["commit-mono-400.woff2", "wOF2-regular"], ["commit-mono-700.woff2", "wOF2-bold"]]) {
+      const response = await get(`/api/board/fonts/${name}`, { headers: { "accept-encoding": "gzip" } })
+      expect(response.status).toBe(200)
+      expect(response.headers.get("content-type")).toBe("font/woff2")
+      expect(response.headers.get("content-encoding")).toBeNull()
+      expect(await response.text()).toBe(body)
+      expect(response.headers.get("www-authenticate")).toBeNull()
+      const etag = response.headers.get("etag")!
+      expect((await get(`/api/board/fonts/${name}`, { headers: { "if-none-match": etag } })).status).toBe(304)
+    }
+    for (const path of ["/api/board/fonts/other.woff2", "/api/board/fonts/"]) expect([404, 401]).toContain((await get(path)).status)
+  })
+
+  test("a path that climbs out of fonts/ is not served from it, even sent raw", async () => {
+    const raw = (path: string) =>
+      new Promise<{ status: number; body: string }>((resolve, reject) => {
+        const url = new URL(base)
+        const request = http.request({ host: url.hostname, port: url.port, method: "GET", path }, (response) => {
+          let body = ""
+          response.on("data", (chunk) => (body += chunk))
+          response.on("end", () => resolve({ status: response.statusCode ?? 0, body }))
+        })
+        request.on("error", reject)
+        request.end()
+      })
+    for (const path of ["/api/board/fonts/../../etc/passwd", "/api/board/fonts/..%2fbundle.js", "/api/board/fonts/%2e%2e/%2e%2e/etc/passwd", "/api/board/fonts/commit-mono-400.woff2/../../../etc/passwd"]) {
+      const { status, body } = await raw(path)
+      expect(body).not.toContain("root:")
+      expect([401, 404, 200, 308]).toContain(status)
+      if (status === 200) expect(body).not.toContain("root:")
+    }
+  })
+
   test("the page, script and wasm need no sign-in and never carry a Basic challenge", async () => {
     for (const path of ["/api/board/", "/api/board/bundle.js", "/api/board/opentui.wasm"]) {
       const response = await get(path)

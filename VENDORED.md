@@ -35,6 +35,22 @@ Four edits make it build from this repository:
 - `vendor/opentui/bun.lock` is the fork's lockfile, trimmed to these packages. It pins the exact dependency versions
   that the bundle was built with, so keep it.
 
+## The font
+
+The web page does not use the visitor's fonts. `web/fonts/` holds Commit Mono Regular and Bold (v5.3, latin subset, WOFF2,
+SIL Open Font License 1.1, copyright of its authors; the licence text is `web/fonts/LICENSE-OFL.txt` and is served with
+the font). It comes from the `@fontsource/commit-mono` package. It is the only one of the fonts compared that covers the
+box-drawing, block and Braille characters the board draws (187 of 189 used; `►` and `◄` fall back to the system
+monospace). The files are served by `src/web/serve-hook.ts`, declared in the page as "Board Mono", and loaded in
+`page-board.tsx` before the terminal measures its cells. They are not part of the OpenTUI fork, so a rebuild of the
+bundle does not touch them.
+
+The grid sizes its cell to a whole number of device pixels (`pixel-grid.ts`). Rounding the width up leaves up to
+30% extra space per character at display scales such as 1.2x, so the cell is made exactly as wide as a character of the
+font instead (the nearest whole number of device pixels) and the font size scales to fill it. The height is still
+rounded up. Because the cell can then be a fraction of a CSS pixel, the canvas reports the size it was given
+(`keepCanvasSizeExact`) so ghostty-web does not see a mismatch and redraw every frame, and `fit.ts` tolerates rounding.
+
 ## Rebuild
 
 ```sh

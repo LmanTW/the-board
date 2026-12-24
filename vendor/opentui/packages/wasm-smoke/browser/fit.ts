@@ -16,7 +16,10 @@ interface TerminalLike {
 /** Whole cells that fit in the box, or undefined while the font is not measured yet. */
 export function cellsFor(width: number, height: number, cell: { width: number; height: number }) {
   if (!(cell.width > 0) || !(cell.height > 0) || !(width > 0) || !(height > 0)) return undefined
-  return { cols: Math.max(2, Math.floor(width / cell.width)), rows: Math.max(1, Math.floor(height / cell.height)) }
+  // A cell can be a fraction of a CSS pixel (exactly a whole number of device pixels), so a container that is exactly N
+  // cells wide divides to N minus a rounding error and would lose a column. The epsilon is far below one pixel.
+  const EPSILON = 1e-6
+  return { cols: Math.max(2, Math.floor(width / cell.width + EPSILON)), rows: Math.max(1, Math.floor(height / cell.height + EPSILON)) }
 }
 
 export function fitTerminal(terminal: TerminalLike, container: HTMLElement) {

@@ -17,6 +17,7 @@
     "src",
     "web/bundle.js",
     "web/opentui.wasm",
+    "web/fonts",
     "AGENTS.md",
     "CHANGELOG.md"
   ],

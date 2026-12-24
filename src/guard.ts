@@ -6,4 +6,4 @@ export function rawPrCommand(command: string) {
 }
 
 export const RAW_PR_MESSAGE =
-  "Do not use gh directly for pull requests. Use pr_create, pr_comment, pr_conversations, pr_reply, pr_edit, pr_close, pr_view, pr_status and pr_watch instead: they update the board for you. (gh pr diff, gh pr checkout and gh pr list are still allowed.)"
+  "Do not use gh directly for pull requests. Use pr_create, pr_comment, pr_conversations, pr_reply, pr_edit, pr_close, pr_view and pr_status instead: they update the board for you. (gh pr diff, gh pr checkout and gh pr list are still allowed.)"

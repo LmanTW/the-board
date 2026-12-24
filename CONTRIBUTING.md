@@ -27,12 +27,13 @@ anything it imports. The TUI part (`src/tui.tsx`) reloads with the TUI.
 | `src/index.ts`          | Server part: hooks, wake-ups, watchers, agent names.                                  |
 | `src/tools/`            | The tools agents call (`task_*`, `pr_*`, `board_ask`, `run_queued`, ...).             |
 | `src/queue.ts`          | The command queue: scheduling, memory limits, persistence, wake delivery.             |
-| `src/github.ts`         | `gh` helpers and the PR state rules. `src/watch*.ts` hold the watcher scripts.        |
+| `src/github.ts`         | `gh` helpers and the PR state rules.                                                |
+| `src/pr-watcher*.ts`   | The PR watcher: what changed between two polls (`pr-watcher.ts`) and the loop (`pr-watchers.ts`). |
 | `src/tui.tsx`           | Terminal UI. `src/view/` and `src/web/` are the shared board view and the web host.   |
 | `src/rpc.ts`            | Typed contract between the server part and the UIs.                                   |
 | `AGENTS.md`             | The rules given to agents. It is read at startup and added to the system prompt.      |
 | `vendor/opentui/`      | The OpenTUI wasm fork that builds the web board. See [VENDORED.md](VENDORED.md).      |
-| `web/`                 | The built web board (`bundle.js`, `opentui.wasm`).                                    |
+| `web/`                 | The built web board (`bundle.js`, `opentui.wasm`) and its font (`fonts/`, OFL).            |
 | `test/`                 | Tests (`bun test`).                                                                   |
 
 ## Guidelines
@@ -113,7 +114,7 @@ fix(queue): reject a waiting run_queued call when the plugin reloads
 perf(agents): stop adding the roadmap to every request
 docs: describe the configuration options
 build(vendor): rebuild the web bundle from the vendored OpenTUI
-test(pr): cover which watcher a PR needs next
+test(pr): cover a CI failure that turns into a pass
 ```
 
 A PR that is not ready for review is opened as a draft. Do not put `WIP` or an issue number in the title.
@@ -126,7 +127,7 @@ Every PR goes through the same cycle before it can be merged, whoever wrote it. 
    this is `pr_create`, which then does steps 2 and 3 by itself.
 2. **Ask Claude to review.** Comment on the PR with `@claude review this pull request.` The comment must start with `@claude review`: Claude ignores one that begins with anything else, so the `pr_comment` tool refuses a comment that mentions `@claude` without starting that way. Claude's review is the
    first review a PR has to pass.
-3. **Watch for the review.** An agent starts a review watcher (`pr_watch` with `review`); a person just waits for the
+3. **Watch for the review.** The board watches the PR and tells the agent; a person just waits for the
    notification. The review arrives as comments on the code and a review decision.
 4. **Answer every comment.** Reply in the thread, saying what you changed or why you did not, and resolve it once it is
    dealt with. Do not resolve a comment you have not answered. Agents use `pr_conversations` and `pr_reply`.
@@ -148,16 +149,14 @@ from running on some hosts and they stop the PR from being merged.
   decides to merge without it, that is their call to make, and they should say why on the PR.
 - **Only a human merges.** An agent never merges a PR, not its own and not another's, and never turns on auto-merge.
   The plugin helps here: it has no merge tool, and it rejects a raw `gh pr merge` in an agent's shell. An agent's last
-  step is to leave the PR approved, green and conflict-free, and to wait: it starts a merge watcher (`pr_watch` with
-  `merge`), which only reports that the human merged or closed the PR, or that it got a merge conflict.
+  step is to leave the PR approved, green and conflict-free, and to wait: the board reports when the human merged or closed it.
 - **An agent does not approve its own PR** and does not dismiss or work around a review.
 - **Do not leave a PR before it is merged** unless a human says so. If you are blocked on a decision, ask for it on the
   board (`board_ask`) instead of waiting in a comment.
 
 The plugin cannot force the first rule on GitHub. To make GitHub enforce it, turn on branch protection for `main`:
 require a pull request, require one approving review, and require the CI check to pass. Then the merge button stays
-disabled until both are met, and the merge watcher refuses to start while the PR still needs an approving review or its
-CI has not passed. Without branch protection GitHub reports no review requirement, so the watcher cannot tell an
+disabled until both are met. Without branch protection GitHub reports no review requirement, so the board cannot tell an
 unreviewed PR from an approved one: the rule then rests on people and agents following it.
 
 Contributors from outside get the same cycle: a maintainer will ask Claude to review your PR if it has not been, and
@@ -184,7 +183,7 @@ fix. Write "a PR watcher is not restarted after a plugin reload", not "fix run_q
 
 ```text
 bug(queue): a queued job is not reported after a plugin reload
-bug(pr): a PR with no watcher is not picked up after a restart
+bug(pr): a comment made while the plugin was down is not reported
 feat(pr): option to choose the reviewer that pr_create asks
 feat(web): sign out button on the web board
 docs: the nixEnvDir option is not mentioned in the README

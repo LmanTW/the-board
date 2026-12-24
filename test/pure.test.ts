@@ -2,8 +2,6 @@ import { describe, expect, test } from "bun:test"
 import { ToolTracker } from "../src/busy.js"
 import { boardState, parsePr, type PrInfo } from "../src/github.js"
 import { rawPrCommand } from "../src/guard.js"
-import { watchScript } from "../src/watch.js"
-import { watchMessage, watchRefusal } from "../src/watch-rules.js"
 import { CommandQueue, loopScript, quote } from "../src/queue.js"
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -11,7 +9,7 @@ import { join } from "node:path"
 import { buildRoadmap } from "../src/roadmap.js"
 import { QuestionStore, wakeText } from "../src/questions.js"
 import { renderTree } from "../src/tools/tasks.js"
-import { nextWatch, reviewRequestProblem, REVIEW_REQUEST } from "../src/tools/watcher.js"
+import { reviewRequestProblem, REVIEW_REQUEST } from "../src/tools/watcher.js"
 import { canArchive, deletionScope, normalizeTaskId, roadmapReminder, staleTasks, TaskStore, type Task } from "../src/tasks.js"
 
 const info = (over: Partial<PrInfo> = {}, checks: Partial<PrInfo["checks"]> = {}): PrInfo => ({
@@ -73,14 +71,6 @@ describe("rawPrCommand", () => {
   test("allows unrelated commands", () => expect(rawPrCommand("git push")).toBe(false))
 })
 
-describe("scripts", () => {
-  test("quote escapes single quotes", () => expect(quote("a'b")).toBe(`'a'\\''b'`))
-  test("loopScript keeps the interval at least 1s", () => expect(loopScript("true", 0)).toContain("sleep 1;"))
-  test("loopScript stops on any exit code but 1", () => expect(loopScript("x", 5)).toContain("[ $rc -eq 1 ] || exit $rc"))
-  test("review watcher needs a baseline", () => expect(() => watchScript("review", "https://github.com/o/r/pull/1")).toThrow())
-  test("ci watcher targets the PR", () => expect(watchScript("ci", "https://github.com/o/r/pull/1")).toContain("pull/1"))
-})
-
 describe("tasks", () => {
   test("normalizeTaskId lowercases", () => expect(normalizeTaskId(" My-Task ")).toBe("my-task"))
   test("normalizeTaskId rejects bad ids", () => expect(() => normalizeTaskId("a b")).toThrow())
@@ -130,49 +120,6 @@ describe("ToolTracker", () => {
     t.begin("1", "s", "bash", c.signal)
     c.abort()
     expect(t.busy("s")).toBe(false)
-  })
-})
-
-describe("watchRefusal", () => {
-  test("review watches are never refused", () => expect(watchRefusal(info({}, { approval: 1 }), "review", undefined)).toBeUndefined())
-  test("approval blocks ci", () => expect(watchRefusal(info({}, { approval: 1 }), "ci", "waiting_human")).toContain("approve"))
-  test("conflicts block ci", () => expect(watchRefusal(info({ mergeable: "CONFLICTING" }), "ci", undefined)).toContain("conflicts"))
-  test("merge needs finished CI", () => expect(watchRefusal(info({}, { pending: 1 }), "merge", "waiting_ci")).toContain('Watch "ci" first'))
-  test("merge refuses failed CI", () => expect(watchRefusal(info({}, { fail: 1, failing: ["x"] }), "merge", "fixing_ci")).toContain("failed (x)"))
-  test("merge needs a review", () => expect(watchRefusal(info({ review: "REVIEW_REQUIRED" }), "merge", undefined)).toContain("approving review"))
-  test("merge refuses changes requested", () => expect(watchRefusal(info({ review: "CHANGES_REQUESTED" }), "merge", undefined)).toContain("requested changes"))
-  test("green approved merge is allowed", () => expect(watchRefusal(info({ review: "APPROVED" }), "merge", "ready_to_merge")).toBeUndefined())
-  test("conflicts block merge", () => expect(watchRefusal(info({ mergeable: "CONFLICTING" }), "merge", undefined)).toContain("conflicts"))
-})
-
-describe("watchMessage", () => {
-  test("merged", () => expect(watchMessage("ci", info({ state: "MERGED" }), undefined, 1, undefined)).toContain("merged"))
-  test("ci passed points at review", () => expect(watchMessage("ci", info(), "waiting_review", 1, undefined)).toContain('watch "review"'))
-  test("ci passed and approved points at merge", () =>
-    expect(watchMessage("ci", info({ review: "APPROVED" }), "ready_to_merge", 1, undefined)).toContain('watch "merge"'))
-  test("ci failure names the checks", () =>
-    expect(watchMessage("ci", info({}, { fail: 1, failing: ["build"] }), "fixing_ci", 1, undefined)).toContain("build"))
-  test("timeout", () => expect(watchMessage("ci", info(), "waiting_ci", 60, "timeout")).toContain("timed out"))
-  test("review feedback", () => expect(watchMessage("review", info(), "waiting_review", 1, undefined)).toContain("pr_conversations"))
-})
-
-describe("nextWatch", () => {
-  test("review comes first until the PR is approved", () => {
-    expect(nextWatch(info({ review: "NONE" }))).toBe("review")
-    expect(nextWatch(info({ review: "REVIEW_REQUIRED" }, { total: 1, pass: 1 }))).toBe("review")
-    expect(nextWatch(info({ review: "CHANGES_REQUESTED" }))).toBe("review")
-  })
-  test("approved: ci while it runs, then merge", () => {
-    expect(nextWatch(info({ review: "APPROVED" }, { total: 1, pending: 1 }))).toBe("ci")
-    expect(nextWatch(info({ review: "APPROVED" }, { total: 1, pass: 1 }))).toBe("merge")
-  })
-  test("approved but blocked needs a person", () => {
-    expect(nextWatch(info({ review: "APPROVED", mergeable: "CONFLICTING" }))).toBeUndefined()
-    expect(nextWatch(info({ review: "APPROVED" }, { total: 1, fail: 1 }))).toBeUndefined()
-    expect(nextWatch(info({ review: "APPROVED" }, { total: 1, approval: 1 }))).toBeUndefined()
-  })
-  test("closed PRs need nothing", () => {
-    expect(nextWatch(info({ state: "MERGED" }))).toBeUndefined()
   })
 })
 

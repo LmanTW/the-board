@@ -3,7 +3,7 @@
 import { init, Terminal } from "ghostty-web"
 import { fitTerminal } from "./fit.ts"
 import { patchCellGlyphs } from "./cell-glyphs.ts"
-import { alignRenderer } from "./pixel-grid.ts"
+import { alignRenderer, keepCanvasSizeExact } from "./pixel-grid.ts"
 import { createGhosttyStreams } from "./ghostty-streams.ts"
 import { forwardMouse } from "./ghostty-mouse.ts"
 import { createStubApi } from "./board-stub.ts"
@@ -16,7 +16,20 @@ const step = (name: string) => (status.textContent = "step: " + name)
 try {
   step("ghostty")
   await init()
-  const terminal = new Terminal({ cols: 90, rows: 32, fontSize: 13, theme: { background: "#0a0a0a", foreground: "#eeeeee" } })
+  // The board's own monospace font (the plugin serves it, see serve-hook.ts), so it looks the same on every system.
+  // The terminal measures a cell once, when it starts, so the font has to be loaded by then: a fallback font measured
+  // instead would size the grid for the wrong glyph widths. If the font cannot load, the system's monospace is used.
+  const family = document.body.dataset.boardFont
+  let fontFamily = "monospace"
+  if (family) {
+    const loaded = await Promise.all(["400", "700"].map((weight) => document.fonts.load(`${weight} 13px "${family}"`))).then(
+      (faces) => faces.every((face) => face.length > 0),
+      () => false,
+    )
+    if (loaded) fontFamily = `"${family}", monospace`
+    else step("font")
+  }
+  const terminal = new Terminal({ cols: 90, rows: 32, fontSize: 13, fontFamily, theme: { background: "#0a0a0a", foreground: "#eeeeee" } })
   terminal.open(document.getElementById("terminal")!)
   // Fill the window with whole cells and keep doing so as it resizes. ghostty-web's FitAddon reserves room for a
   // scrollbar this page never shows, which left a strip beside the grid; see browser/fit.ts.
@@ -26,7 +39,19 @@ try {
   patchCellGlyphs((terminal as any).renderer)
   // Cells that are a whole number of device pixels, so rows never blend into each other at 1.25x or 1.5x, and the
   // grid follows browser zoom or a move to another screen (browser/pixel-grid.ts).
-  const pixelGrid = alignRenderer((terminal as any).renderer, { onChange: () => fit.apply() })
+  // Cells exactly as wide as a character of the board's font, at every display scale (see planCell in pixel-grid.ts).
+  const measuring = document.createElement("canvas").getContext("2d")!
+  keepCanvasSizeExact((terminal as any).renderer.canvas)
+  const pixelGrid = alignRenderer((terminal as any).renderer, {
+    onChange: () => fit.apply(),
+    exactWidth: {
+      fontSize: 13,
+      advance: (size) => {
+        measuring.font = `${size}px ${fontFamily}`
+        return measuring.measureText("M").width
+      },
+    },
+  })
   fit.apply()
   step("core")
   const core = await import("@opentui/core")

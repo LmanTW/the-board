@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { alignRenderer, snapMetrics, snapToDevicePixels } from "./pixel-grid.ts"
+import { alignRenderer, keepCanvasSizeExact, planCell, snapMetrics, snapToDevicePixels } from "./pixel-grid.ts"
 
 describe("snapToDevicePixels", () => {
   test("whole ratios keep an integer size as it is", () => {
@@ -137,5 +137,77 @@ describe("alignRenderer", () => {
     grid.dispose()
     expect(isPolling()).toBe(false)
     expect(renderer.measureFont()).toEqual({ width: 13, height: 15, baseline: 12 })
+  })
+})
+
+describe("planCell", () => {
+  test("the cell is exactly a whole number of device pixels wide and the font fills it", () => {
+    for (const ratio of [0.9, 1, 1.1, 1.2, 1.25, 1.3, 1.4, 1.5, 1.6, 1.75, 1.8, 2, 2.5, 3]) {
+      const plan = planCell(7.8, ratio, 13)
+      expect(Math.abs(plan.width * ratio - Math.round(plan.width * ratio))).toBeLessThan(1e-9)
+      expect(plan.device).toBe(Math.round(7.8 * ratio))
+      // the font is scaled so a character is as wide as the cell
+      expect((plan.fontSize / 13) * 7.8).toBeCloseTo(plan.width, 9)
+    }
+  })
+
+  test("the extra space per character is never more than half a device pixel", () => {
+    for (let ratio = 0.8; ratio <= 3; ratio += 0.05) {
+      const plan = planCell(7.8, ratio, 13)
+      expect(Math.abs(plan.width - 7.8) * ratio).toBeLessThanOrEqual(0.5 + 1e-9)
+    }
+  })
+
+  test("it keeps working for a ratio of 0, a width of 0 or a missing measurement", () => {
+    expect(planCell(7.8, 0, 13).width).toBeGreaterThan(0)
+    expect(planCell(0, 1, 13)).toEqual({ width: 1, device: 1, fontSize: 13 })
+  })
+})
+
+describe("exact cell width in the renderer", () => {
+  test("measureFont returns the exact width, scales the font, and snaps only the height", () => {
+    let fontSize = 13
+    const renderer = {
+      devicePixelRatio: 1.2,
+      metrics: { width: 13, height: 15, baseline: 12 },
+      fontSize: 13,
+      measureFont(this: { fontSize: number }) {
+        fontSize = this.fontSize
+        return { width: Math.ceil(this.fontSize * 0.6), height: Math.ceil(this.fontSize * 1.15), baseline: 11 }
+      },
+    }
+    alignRenderer(renderer, { ratio: () => 1.2, watch: () => () => {}, every: () => () => {}, exactWidth: { fontSize: 13, advance: (size) => size * 0.6 } })
+    expect(renderer.metrics.width).toBeCloseTo(7.5, 9)
+    expect(fontSize).toBeCloseTo(12.5, 9)
+    expect(Math.abs(renderer.metrics.height * 1.2 - Math.round(renderer.metrics.height * 1.2))).toBeLessThan(1e-9)
+  })
+})
+
+describe("keepCanvasSizeExact", () => {
+  // A canvas keeps whole pixels only. This stands in for one.
+  function fakeCanvas() {
+    const proto = {} as Record<string, unknown>
+    let w = 0, h = 0
+    Object.defineProperty(proto, "width", { get: () => w, set: (v: number) => (w = Math.round(v)), configurable: true })
+    Object.defineProperty(proto, "height", { get: () => h, set: (v: number) => (h = Math.round(v)), configurable: true })
+    const canvas = Object.create(proto)
+    return { canvas, proto }
+  }
+
+  test("reads back what was set, so a comparison with the wanted size matches", () => {
+    const { canvas, proto } = fakeCanvas()
+    keepCanvasSizeExact(canvas, proto)
+    canvas.width = 810.0000000000001
+    canvas.height = 590.4
+    expect(canvas.width).toBe(810.0000000000001)
+    expect(canvas.height).toBe(590.4)
+  })
+
+  test("a size that changed is reported as it is, not as the old wanted size", () => {
+    const { canvas, proto } = fakeCanvas()
+    keepCanvasSizeExact(canvas, proto)
+    canvas.width = 800.2
+    proto.width = 640
+    expect(canvas.width).toBe(640)
   })
 })

@@ -11,15 +11,23 @@ First public release.
   its menu after a confirmation; its subtasks and its PR rows go with it and the PRs' watchers stop.
 - The roadmap follows the PRs: a task moves to `in_review` when its first PR opens and to `completed` when its last PR
   merges (with its subtasks done), and a `working` task that has not changed for 4 hours is raised with its agent, attached to the next wake-up message.
-- PR tools (`pr_create`, `pr_comment`, `pr_conversations`, `pr_reply`, `pr_edit`, `pr_close`, `pr_view`, `pr_status`,
-  `pr_watch`) and a guard that rejects raw `gh pr` calls.
-- Automatic review cycle: a review request and review watcher on `pr_create`, then CI and merge watchers after an
-  approval, and a timer that starts a watcher for any PR without one.
+- PR tools (`pr_create`, `pr_comment`, `pr_conversations`, `pr_reply`, `pr_edit`, `pr_close`, `pr_view`, `pr_status`) and a guard
+  that rejects raw `gh pr` calls.
+- One watcher for every PR on the board, from the moment it is tracked until it is merged or closed. It reports new
+  comments, reviews and thread replies, review status changes, CI (once, when it settles), merge conflicts, new
+  commits, ready for review, merged and closed, merged into one wake-up message per session. A quiet PR is polled less
+  often, one GitHub query per poll. It replaces the `pr_watch` tool and the review, CI and merge jobs.
 - `board_ask` question inbox, with side questions to the agent. `board_ask` and `run_queued` return at once and the
   answer or result arrives as a message, so a plugin reload or a server restart cannot leave a call hanging.
 - Command queue (`run_queued`, `queue_status`, `queue_cancel`) with concurrency, memory limits, timeouts, per-project
   Nix environments and persistence across restarts.
 - Wake-ups for finished commands, watchers and answered questions, merged into one message per session (`batchMs`).
+- The web board draws with a bundled monospace font (Commit Mono, SIL OFL 1.1, in `web/fonts`), loaded before the
+  terminal measures its cells, so it no longer depends on the fonts of the system. A glyph the font lacks (`►`, `◄`)
+  falls back to the system's monospace. The cell is exactly as wide as a character at every display scale (the font
+  size follows the scale), so there are no wide gaps between characters at 110%, 120%, 140% or 160%.
+- An Agents tab (`4`): every named agent with a PRs box and a Tasks box (shown only when it has any) and how
+  long ago it was last active, busy agents first. Selecting one opens its session.
 - TUI panel (`/board`) and a web board on the OpenCode server's port.
 - The OpenTUI wasm fork behind the web board is vendored in `vendor/opentui`, so the web bundle rebuilds with
   `bun run build:web` and no outside checkout. `opentui.wasm` rebuilds too, from a Zig downloaded and checksummed by
