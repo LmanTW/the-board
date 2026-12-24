@@ -4,6 +4,10 @@
 
 First public release.
 
+- One OpenCode server runs the command queue. Two servers on one machine share `logDir`, and both used to write the
+  state file, which reused job ids and overwrote jobs. The server that holds `queue.lock` runs jobs and saves the state;
+  another server shows the queue, refuses `run_queued` and `queue_cancel` with a message that names the owner, and takes over
+  within a second when the owner stops.
 - `pr_comment` refuses a comment that mentions `@claude` without starting with `@claude review`, and `pr_reply` refuses
   to ask for a review at all, because Claude ignores both.
 - Roadmap of tasks with agent names, attached PRs, statuses and an archive. `task_list` gives an agent the whole

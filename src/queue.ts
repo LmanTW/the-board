@@ -166,6 +166,18 @@ export const SOURCE_ID = (() => {
   }
 })()
 
+// The lock is removed when this process ends, if it is still ours. A lock a crash leaves behind is found by its pid.
+const releasing = new Set<string>()
+function releaseAtExit(file: string, mine: string) {
+  if (releasing.has(file)) return
+  releasing.add(file)
+  process.on("exit", () => {
+    try {
+      if (readFileSync(file, "utf8") === mine) rmSync(file, { force: true })
+    } catch {}
+  })
+}
+
 export function quote(value: string) {
   return `'${value.replaceAll("'", `'\\''`)}'`
 }
@@ -190,6 +202,12 @@ export class CommandQueue {
   private timer: ReturnType<typeof setInterval> | undefined
   private lastFlush = 0
   private flushTimer: ReturnType<typeof setTimeout> | undefined
+  // Two OpenCode servers on one machine share `logDir`. Only the one that holds `queue.lock` runs jobs and writes the
+  // state file (two writers reused each other's job ids and overwrote each other's jobs). The other only mirrors it
+  // and takes over when the owner is gone.
+  private owner = false
+  private ownerPid: number | null = null
+  private lastRefresh = 0
 
   constructor(options: Partial<QueueOptions> = {}) {
     this.options = { ...DEFAULTS, ...options, minFreeMb: { ...DEFAULTS.minFreeMb, ...options.minFreeMb },
@@ -197,6 +215,75 @@ export class CommandQueue {
     }
     this.load()
     this.ensureTimer()
+  }
+
+  /** True when another OpenCode server runs this queue and this process only shows it. */
+  get standby() {
+    return !this.owner
+  }
+
+  private get lockFile() {
+    return join(this.options.logDir, "queue.lock")
+  }
+
+  private standbyError() {
+    return new Error(
+      `The command queue is run by another OpenCode server (pid ${this.ownerPid ?? "unknown"}) that shares ${this.options.logDir}, and this server only shows it. Run the command from that server, or stop one of the two servers.`,
+    )
+  }
+
+  // Takes the lock if nobody alive holds it. A lock of this process counts as ours: a reloaded plugin makes a new queue.
+  private acquire() {
+    const mine = JSON.stringify({ pid: process.pid, start: readProc(process.pid)?.start ?? null })
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        writeFileSync(this.lockFile, mine, { flag: "wx" })
+        releaseAtExit(this.lockFile, mine)
+        return true
+      } catch (error) {
+        // A folder that cannot hold a lock must not stop the queue: it runs as it did before there was a lock.
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") return true
+      }
+      let raw = ""
+      let holder: { pid?: number; start?: string | null } = {}
+      try {
+        raw = readFileSync(this.lockFile, "utf8")
+        holder = JSON.parse(raw)
+      } catch {}
+      if (holder.pid === process.pid) return true
+      if (typeof holder.pid === "number" && isAlive({ pid: holder.pid, pidStart: holder.start ?? null })) {
+        this.ownerPid = holder.pid
+        return false
+      }
+      try {
+        if (readFileSync(this.lockFile, "utf8") === raw) rmSync(this.lockFile, { force: true })
+      } catch {}
+    }
+    return false
+  }
+
+  // Becomes the owner when the lock is free: what the other server left on disk is now ours to run.
+  private promote() {
+    if (this.owner) return true
+    if (!this.acquire()) return false
+    this.owner = true
+    this.ownerPid = null
+    this.read(true)
+    this.prune()
+    this.note("owner", `pid ${process.pid} runs the command queue`)
+    this.ensureTimer()
+    this.scheduleFlush()
+    this.emit()
+    return true
+  }
+
+  // A server that does not own the queue shows what the owner saved, at most every few seconds.
+  private refresh() {
+    const now = Date.now()
+    if (now - this.lastRefresh < 3000) return
+    this.lastRefresh = now
+    this.read(false)
+    this.emit()
   }
 
   /** Takes over what projects have registered with the queue this one replaces, so none of them loses it. */
@@ -220,16 +307,25 @@ export class CommandQueue {
 
   private load() {
     mkdirSync(this.options.logDir, { recursive: true })
+    if (this.promote()) return
+    this.lastRefresh = 0
+    this.refresh()
+  }
+
+  // The owner takes everything, including the wake-ups that wait; a server that only shows the queue takes the jobs.
+  private read(own: boolean) {
     try {
       const state = JSON.parse(readFileSync(this.stateFile, "utf8"))
       this.counter = state.counter ?? 0
       this.jobs = (state.jobs ?? []).map((job: Persisted) => ({ ...job, peakMb: job.peakMb ?? 0, restored: true }))
       this.recent = (state.recent ?? []).map((r: Recent) => ({ ...r, peakMb: r.peakMb ?? 0, overBudget: r.overBudget ?? false }))
+      if (!own) return
       const finished = new Map<string, number>((state.recent ?? []).map((r: Recent) => [r.id, r.finishedAt]))
-      this.undelivered = (state.undelivered ?? []).map((u: Undelivered) => ({ ...u, at: u.at ?? finished.get(u.id) ?? Date.now() }))
+      const saved: Undelivered[] = (state.undelivered ?? []).map((u: Undelivered) => ({ ...u, at: u.at ?? finished.get(u.id) ?? Date.now() }))
+      // What this server queued while it only showed the queue is kept next to what the owner left.
+      this.undelivered = [...saved, ...this.undelivered.filter((u) => !saved.some((s) => s.id === u.id))]
       if (state.boot && state.boot !== bootId()) this.afterReboot()
     } catch {}
-    this.prune()
   }
 
   private afterReboot() {
@@ -247,7 +343,7 @@ export class CommandQueue {
       for (const r of this.recent) keep.add(r.logFile)
       const cutoff = Date.now() - LOG_KEEP_MS
       for (const name of readdirSync(this.options.logDir)) {
-        if (name === "state.json") continue
+        if (name === "state.json" || name === "queue.lock") continue
         const file = join(this.options.logDir, name)
         if (!keep.has(file) && statSync(file).mtimeMs < cutoff) rmSync(file, { force: true })
       }
@@ -255,6 +351,7 @@ export class CommandQueue {
   }
 
   private save() {
+    if (!this.owner) return
     const tmp = `${this.stateFile}.tmp`
     writeFileSync(
       tmp,
@@ -288,6 +385,7 @@ export class CommandQueue {
   }
 
   snapshot(projectID?: string) {
+    if (!this.owner) this.refresh()
     const mine = <T extends { projectID?: string }>(item: T) => projectID === undefined || item.projectID === projectID
     return {
       capacity: this.options.capacity,
@@ -317,6 +415,7 @@ export class CommandQueue {
   }
 
   details(projectID: string, sessionID?: string) {
+    if (!this.owner) this.refresh()
     const now = Date.now()
     return {
       jobs: this.jobs
@@ -363,6 +462,7 @@ export class CommandQueue {
 
   /** Queues a job and returns its id at once. The result is delivered to the session as a message when it finishes. */
   runInBackground(input: RunInput) {
+    if (!this.promote()) throw this.standbyError()
     const id = `q${++this.counter}`
     const logFile = join(this.options.logDir, `${Date.now()}-${id}.log`)
     const job: Persisted = {
@@ -414,6 +514,7 @@ export class CommandQueue {
   }
 
   stopTagged(projectID: string, match: (tag: JobTag) => boolean) {
+    if (!this.promote()) return 0
     let stopped = 0
     for (const job of [...this.jobs])
       if (job.projectID === projectID && job.tag && match(job.tag) && this.stop(job.id, projectID) !== "unknown") stopped++
@@ -421,6 +522,7 @@ export class CommandQueue {
   }
 
   stop(id: string, projectID: string): "dropped" | "killing" | "unknown" {
+    if (!this.promote()) throw this.standbyError()
     const job = this.jobs.find((j) => j.id === id && j.projectID === projectID)
     if (!job) return "unknown"
     if (job.state === "queued") {
@@ -448,6 +550,7 @@ export class CommandQueue {
   }
 
   activity() {
+    if (!this.owner) return 0
     let resumed = 0
     const now = Date.now()
     for (const job of this.jobs) {
@@ -496,6 +599,7 @@ export class CommandQueue {
   }
 
   private pump() {
+    if (!this.owner) return
     for (;;) {
       const watcher = this.jobs.find((j) => j.state === "queued" && j.weight === "watch" && this.canStart(j))
       if (watcher) {
@@ -706,13 +810,20 @@ export class CommandQueue {
   }
 
   private ensureTimer() {
-    if (this.timer || (this.jobs.length === 0 && this.undelivered.length === 0)) return
+    if (this.timer || (this.owner && this.jobs.length === 0 && this.undelivered.length === 0)) return
     this.timer = setInterval(() => this.tick(), 1000)
     this.timer.unref?.()
   }
 
   private tick() {
     const now = Date.now()
+    if (!this.owner) {
+      if (!this.promote()) {
+        this.refresh()
+        if (this.undelivered.length > 0 && now - this.lastFlush > FLUSH_EVERY_MS) this.flush()
+        return
+      }
+    }
     let changed = false
     for (const job of [...this.jobs]) {
       if (job.state === "queued") {
@@ -764,7 +875,7 @@ export class CommandQueue {
     }
     this.pump()
     if (this.undelivered.length > 0 && now - this.lastFlush > FLUSH_EVERY_MS) this.flush()
-    if (this.jobs.length === 0 && this.undelivered.length === 0 && this.timer) {
+    if (this.owner && this.jobs.length === 0 && this.undelivered.length === 0 && this.timer) {
       clearInterval(this.timer)
       this.timer = undefined
     }

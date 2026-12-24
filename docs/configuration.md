@@ -61,10 +61,19 @@ If you keep a Nix environment per project, queued commands run inside it.
 A project in `~/code/api` with `~/environments/api.nix` has its commands run as
 `nix-shell ~/environments/api.nix --run '<command>'`.
 
+## Two servers on one machine
+
+Servers that share a `logDir` share one queue, and only one of them runs it: the one that holds `queue.lock`. The
+other shows the same jobs on its board, but `run_queued` and `queue_cancel` fail there with a message that names the
+owner. When the owner stops, the other takes the lock within a second, and runs the jobs and sends the results the
+owner left. A lock left by a crash is found by its pid and replaced. To give two servers separate queues, set a
+different `logDir` for each.
+
 ## Files the plugin writes
 
 | Where                                      | What                                                        |
 | ------------------------------------------ | ----------------------------------------------------------- |
 | OpenCode plugin storage                    | Tasks, PRs, questions and agent names, per project.         |
 | `<logDir>/state.json`                      | Queued and running jobs, recent results, undelivered wakes. |
+| `<logDir>/queue.lock`                      | The pid of the server that runs the queue (see below).      |
 | `<logDir>/<time>-<id>.log` and `.exit`     | A job's output and exit code.                               |
