@@ -106,7 +106,9 @@ export function forwardMouse(terminal: TerminalLike, send: (report: string) => v
   const touch = createTouchTracker()
   const at = (point: { clientX: number; clientY: number }, clamp = false) => cellAt(point as MouseEvent, clamp)
   const cellHeight = () => terminal.renderer?.getMetrics().height ?? 0
-  let lastCell: { column: number; row: number } | undefined
+  // The cell where the finger went down. A drag and the glide after it scroll what was touched, however far the finger travels:
+  // a flick that starts in the 5-row queue panel ends outside it, and must not scroll the list above.
+  let touchCell: { column: number; row: number } | undefined
 
   // The glide after a lift: one scroll report per whole line, advanced on every animation frame.
   let glide: number | undefined
@@ -138,21 +140,21 @@ export function forwardMouse(terminal: TerminalLike, send: (report: string) => v
     stoppedGlide = stopGlide()
     if (!terminal.hasMouseTracking() || event.touches.length !== 1) return touch.cancel()
     touch.begin(event.touches[0].clientX, event.touches[0].clientY, performance.now())
+    touchCell = at(event.touches[0], true)
   }
   const touchMove = (event: TouchEvent) => {
     if (!touch.active) return
     const point = event.touches[0]
     const steps = touch.move(point.clientX, point.clientY, cellHeight(), performance.now())
     if (touch.scrolling) event.preventDefault()
-    const cell = at(point, true)
-    if (cell) lastCell = cell
+    const cell = touchCell
     if (!cell) return
     for (let step = 0; step < Math.abs(steps); step++) report(steps < 0 ? 64 : 65, cell)
   }
   const touchEnd = (event: TouchEvent) => {
     const speed = touch.fling(cellHeight(), performance.now())
     const tap = touch.end()
-    if (speed !== 0 && lastCell) startGlide(speed, lastCell)
+    if (speed !== 0 && touchCell) startGlide(speed, touchCell)
     if (stoppedGlide) {
       stoppedGlide = false
       return

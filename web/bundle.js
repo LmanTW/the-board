@@ -67974,7 +67974,7 @@ function forwardMouse(terminal, send) {
   const touch = createTouchTracker();
   const at = (point, clamp = false) => cellAt(point, clamp);
   const cellHeight = () => terminal.renderer?.getMetrics().height ?? 0;
-  let lastCell;
+  let touchCell;
   let glide;
   let stoppedGlide = false;
   const stopGlide = () => {
@@ -68002,21 +68002,21 @@ function forwardMouse(terminal, send) {
     stoppedGlide = stopGlide();
     if (!terminal.hasMouseTracking() || event.touches.length !== 1) return touch.cancel();
     touch.begin(event.touches[0].clientX, event.touches[0].clientY, performance.now());
+    touchCell = at(event.touches[0], true);
   };
   const touchMove = (event) => {
     if (!touch.active) return;
     const point = event.touches[0];
     const steps = touch.move(point.clientX, point.clientY, cellHeight(), performance.now());
     if (touch.scrolling) event.preventDefault();
-    const cell = at(point, true);
-    if (cell) lastCell = cell;
+    const cell = touchCell;
     if (!cell) return;
     for (let step2 = 0; step2 < Math.abs(steps); step2++) report(steps < 0 ? 64 : 65, cell);
   };
   const touchEnd = (event) => {
     const speed = touch.fling(cellHeight(), performance.now());
     const tap = touch.end();
-    if (speed !== 0 && lastCell) startGlide(speed, lastCell);
+    if (speed !== 0 && touchCell) startGlide(speed, touchCell);
     if (stoppedGlide) {
       stoppedGlide = false;
       return;

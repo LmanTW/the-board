@@ -174,15 +174,17 @@ if (scriptPath) {
       }
       await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
     } else if (command === "flick") {
-      // flick <x1> <y1> <x2> <y2> [ms]: a quick stroke of a finger that lifts at full speed, as a fling does
+      // flick <x1> <y1> <x2> <y2> [ms]: a quick stroke of a finger that lifts at full speed, as a fling does. The events are sent on
+      // schedule without waiting for each answer: waiting stretches the stroke to several times its length and makes it slow.
       const [x1, y1, x2, y2, ms = 120] = argument.split(" ").map(Number)
-      const steps = Math.max(4, Math.round(ms / 16))
-      await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: x1, y: y1 }] })
+      const steps = Math.max(4, Math.round(ms / 8))
+      const pending: Promise<unknown>[] = [send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: x1, y: y1 }] })]
       for (let i = 1; i <= steps; i++) {
         await Bun.sleep(ms / steps)
-        await send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x1 + ((x2 - x1) * i) / steps, y: y1 + ((y2 - y1) * i) / steps }] })
+        pending.push(send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x1 + ((x2 - x1) * i) / steps, y: y1 + ((y2 - y1) * i) / steps }] }))
       }
-      await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+      pending.push(send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }))
+      await Promise.all(pending)
     } else if (command === "wait") await Bun.sleep(Number(argument))
     else if (command === "eval") console.log("eval:", JSON.stringify((await send("Runtime.evaluate", { expression: argument, awaitPromise: true })).result?.value))
   }
