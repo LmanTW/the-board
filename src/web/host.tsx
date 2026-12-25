@@ -109,6 +109,9 @@ export function createWebHost(options: WebHostOptions) {
     const commands = layers.flatMap((layer) => layer())
     if (dialog()) {
       if (selectKeys) {
+        // A select dialog has no text field, so no key is meant for what is behind it. Left alone, OpenTUI also gives
+        // the key to the focused scrollbox of the board, which scrolls (up, down, page up, j, k ...).
+        key.preventDefault?.()
         if (key.name === "up") return selectKeys.move(-1)
         if (key.name === "down") return selectKeys.move(1)
         if (key.name === "return") return selectKeys.accept()

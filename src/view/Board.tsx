@@ -153,8 +153,8 @@ export function Board(props: { host: BoardHost }) {
     const choice = await host.dialogs.select<string>({
       title: task.title,
       options: [
-        { title: "Go to the session", value: "session", disabled: !task.sessionID },
         { title: "Copy the title", value: "copy" },
+        { title: "Go to the session", value: "session", disabled: !task.sessionID },
         ...(archivable ? [{ title: "Archive the task", value: "archive" }] : []),
         { title: "Delete the task", value: "delete" },
         ...prs.map((e, index) => ({

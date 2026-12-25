@@ -68509,12 +68509,12 @@ function Board(props) {
     const choice = await host.dialogs.select({
       title: task.title,
       options: [{
+        title: "Copy the title",
+        value: "copy"
+      }, {
         title: "Go to the session",
         value: "session",
         disabled: !task.sessionID
-      }, {
-        title: "Copy the title",
-        value: "copy"
       }, ...archivable ? [{
         title: "Archive the task",
         value: "archive"
@@ -70034,6 +70034,7 @@ function createWebHost(options) {
     const commands = layers.flatMap((layer) => layer());
     if (dialog()) {
       if (selectKeys) {
+        key.preventDefault?.();
         if (key.name === "up") return selectKeys.move(-1);
         if (key.name === "down") return selectKeys.move(1);
         if (key.name === "return") return selectKeys.accept();
