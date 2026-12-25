@@ -112,6 +112,7 @@ a watcher's message instead of polling. Set `context: false` to leave them out a
 | `pr_status`                                                       | Read CI, review and conflict state, and update the board row.        |
 | `board_ask`                                                       | Ask the human a question with options; the answer arrives as a message. |
 | `run_queued`, `queue_status`, `queue_cancel`                      | Run, inspect and cancel queued commands; results arrive as messages.   |
+| `agent_send`                                                      | Send a message to another agent by name; it arrives as a wake-up prompt. |
 
 ## How it works
 

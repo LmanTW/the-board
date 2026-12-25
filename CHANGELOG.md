@@ -4,6 +4,9 @@
 
 First public release.
 
+- `agent_send` lets an agent message another one by name. The message reaches the other agent as a wake-up prompt, merged
+  with whatever else wakes it, and says who wrote it and how to answer. One agent may send another five messages in ten
+  minutes, so two agents cannot answer each other without end.
 - One OpenCode server runs the command queue. Two servers on one machine share `logDir`, and both used to write the
   state file, which reused job ids and overwrote jobs. The server that holds `queue.lock` runs jobs and saves the state;
   another server shows the queue, refuses `run_queued` and `queue_cancel` with a message that names the owner, and takes over

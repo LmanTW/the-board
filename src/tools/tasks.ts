@@ -1,5 +1,5 @@
 import { normalizeTaskId, TASK_STATUSES, TASK_STATUS_IDS, type Task, type TaskStatusID } from "../tasks.js"
-import { requireCapital, text, type Editor, type Services } from "./context.js"
+import { agentName, requireCapital, text, type Editor, type Services } from "./context.js"
 
 const taskStatusHelp = TASK_STATUSES.map((t) => `- ${t.id}: ${t.description}`).join("\n")
 
@@ -38,11 +38,7 @@ export const renderTree = (
 
 export function registerTaskTools(editor: Editor, { tasks, store, notify, names, sessionInfo }: Services) {
   // The agent's own name, given out on first use like the session title is.
-  const nameOf = async (sessionID: string) => {
-    const info = await sessionInfo(sessionID).catch(() => undefined)
-    if ((info as { parentID?: string } | undefined)?.parentID) return undefined
-    return (await names.all())[sessionID] ?? (await names.assign(sessionID, async () => true))
-  }
+  const nameOf = (sessionID: string) => agentName({ names, sessionInfo }, sessionID)
 
   editor.add({
     name: "task_update",

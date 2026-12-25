@@ -1,0 +1,55 @@
+import { describe, expect, test } from "bun:test"
+import { findAgent, formatMessage, MessageLimiter } from "../src/agent-messages.ts"
+
+describe("findAgent", () => {
+  const names = { ses_a: "Alma", ses_b: "Otis" }
+
+  test("finds an agent by name, ignoring case and spaces around it", () => {
+    expect(findAgent(names, "otis")).toBe("ses_b")
+    expect(findAgent(names, "  ALMA ")).toBe("ses_a")
+  })
+
+  test("an unknown or empty name finds nobody", () => {
+    expect(findAgent(names, "Rune")).toBeUndefined()
+    expect(findAgent(names, "  ")).toBeUndefined()
+    expect(findAgent({}, "Alma")).toBeUndefined()
+  })
+})
+
+describe("formatMessage", () => {
+  test("names the sender, says it is not the human, and tells how to answer", () => {
+    const text = formatMessage("Alma", "  Is the schema final?  ")
+    expect(text.startsWith("# Message from Alma\n")).toBe(true)
+    expect(text).toContain("not from the human")
+    expect(text).toContain("Is the schema final?")
+    expect(text).not.toContain("  Is the schema")
+    expect(text).toContain('agent_send with `to: "Alma"`')
+  })
+})
+
+describe("MessageLimiter", () => {
+  const MIN = 60_000
+
+  test("allows a few messages, then says how long to wait", () => {
+    const limiter = new MessageLimiter(3, 10 * MIN)
+    expect([0, 1, 2].map((i) => limiter.take("a", "b", i * MIN))).toEqual([0, 0, 0])
+    expect(limiter.take("a", "b", 3 * MIN)).toBe(7 * 60)
+  })
+
+  test("a refused message is not counted, and sending is possible again once the window passed", () => {
+    const limiter = new MessageLimiter(2, 10 * MIN)
+    limiter.take("a", "b", 0)
+    limiter.take("a", "b", MIN)
+    expect(limiter.take("a", "b", 2 * MIN)).toBeGreaterThan(0)
+    expect(limiter.take("a", "b", 10 * MIN)).toBe(0)
+    expect(limiter.take("a", "b", 10 * MIN + 1)).toBeGreaterThan(0)
+  })
+
+  test("each pair of agents has its own count, in each direction", () => {
+    const limiter = new MessageLimiter(1, 10 * MIN)
+    expect(limiter.take("a", "b", 0)).toBe(0)
+    expect(limiter.take("a", "b", 1)).toBeGreaterThan(0)
+    expect(limiter.take("b", "a", 1)).toBe(0)
+    expect(limiter.take("a", "c", 1)).toBe(0)
+  })
+})

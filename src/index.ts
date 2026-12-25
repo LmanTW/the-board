@@ -8,6 +8,7 @@ import { RAW_PR_MESSAGE, rawPrCommand } from "./guard.js"
 import { createSyncPr, withAuto } from "./tools/sync.js"
 import { PrWatchers, SnapshotStore } from "./pr-watchers.js"
 import { registerAskTool } from "./tools/ask.js"
+import { registerAgentTools } from "./tools/agents.js"
 import { registerPrTools } from "./tools/pr.js"
 import { registerQueueTools } from "./tools/queue.js"
 import { registerTaskTools } from "./tools/tasks.js"
@@ -313,6 +314,7 @@ export default Plugin.define({
       registerPrTools(editor, services, syncPr, prWatchers)
       registerAskTool(editor, services)
       registerQueueTools(editor, services)
+      registerAgentTools(editor, services)
     })
 
     // The web board, on the port this server already listens on (see web/serve-hook.ts). `web: false` turns it off.

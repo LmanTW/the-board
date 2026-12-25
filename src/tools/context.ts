@@ -38,6 +38,13 @@ export type Services = {
 
 export const text = (content: string) => ({ content })
 
+/** The agent's own name, given out on first use like the session title is. A subagent has none. */
+export const agentName = async ({ names, sessionInfo }: Pick<Services, "names" | "sessionInfo">, sessionID: string) => {
+  const info = await sessionInfo(sessionID).catch(() => undefined)
+  if ((info as { parentID?: string } | undefined)?.parentID) return undefined
+  return (await names.all())[sessionID] ?? (await names.assign(sessionID, async () => true))
+}
+
 export const requireCapital = (what: string, value: string) => {
   const first = value.trim()[0]
   if (first && first !== first.toUpperCase())
