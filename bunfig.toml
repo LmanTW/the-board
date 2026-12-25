@@ -1,2 +1,4 @@
 [test]
 root = "./test"
+# Lets a test render the board with OpenTUI's Solid renderer (test/tui-host-smoke.test.tsx).
+preload = ["@opentui/solid/preload"]

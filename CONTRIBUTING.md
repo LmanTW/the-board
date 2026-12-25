@@ -18,7 +18,7 @@ To try your changes, point OpenCode at the checkout in `opencode.jsonc`:
 ```
 
 A server plugin is loaded when the server starts, so run `opencode service restart` after changing `src/index.ts` or
-anything it imports. The TUI part (`src/tui.tsx`) reloads with the TUI.
+anything it imports. The TUI part (`src/tui.tsx`, `src/tui-host.tsx` and the shared view) reloads with the TUI.
 
 ## Layout
 
@@ -31,7 +31,9 @@ anything it imports. The TUI part (`src/tui.tsx`) reloads with the TUI.
 | `src/gitlab.ts`         | `glab` helpers: the same operations for GitLab merge requests.                      |
 | `src/forge.ts`          | One front for both hosts; a URL says which one it is.                               |
 | `src/pr-watcher*.ts`   | The PR watcher: what changed between two polls (`pr-watcher.ts`) and the loop (`pr-watchers.ts`). |
-| `src/tui.tsx`           | Terminal UI. `src/view/` and `src/web/` are the shared board view and the web host.   |
+| `src/view/`             | The board's layout, written once: `Board.tsx` draws it for any host (`host.ts` is what a host provides). |
+| `src/tui.tsx`, `src/tui-host.tsx` | The OpenCode TUI: the side panel, and the host that maps OpenCode's dialogs, toasts, theme and keymap. |
+| `src/web/`              | The web host: it draws its own dialogs and toasts on the same view.                   |
 | `src/rpc.ts`            | Typed contract between the server part and the UIs.                                   |
 | `AGENTS.md`             | The rules given to agents. It is read at startup and added to the system prompt.      |
 | `vendor/opentui/`      | The OpenTUI wasm fork that builds the web board. See [VENDORED.md](VENDORED.md).      |
@@ -97,7 +99,7 @@ PR is squash-merged, its title becomes the commit message, so the title is the p
   | `pr`      | The `pr_*` tools, the watchers, the PR states.                              |
   | `tasks`   | The roadmap and the `task_*` tools.                                         |
   | `ask`     | `board_ask` and the question inbox.                                         |
-  | `tui`     | The terminal panel (`src/tui.tsx`).                                         |
+  | `tui`     | The terminal panel (`src/tui.tsx`, `src/tui-host.tsx`).                     |
   | `web`     | The web board (`src/web/`, `src/view/`, `web/`).                            |
   | `agents`  | `AGENTS.md` and the descriptions of the tools: the words agents are given.  |
   | `names`   | Agent names.                                                                |

@@ -1,7 +1,8 @@
 /** @jsxImportSource @opentui/solid */
 import { RGBA, TextAttributes, type CliRenderer } from "@opentui/core"
 import { createEffect, createSignal, For, onCleanup, Show, type Accessor } from "solid-js"
-import type { BoardApi, BoardCommand, BoardHost, BoardTheme, DialogOptions, SelectOption, ToastVariant } from "../view/host.js"
+import { trackSize } from "../view/size.js"
+import type { BoardApi, BoardCommand, BoardHost, BoardTheme, DialogOptions, DialogTheme, SelectOption, ToastVariant } from "../view/host.js"
 import { Board } from "../view/Board.js"
 import { useTerminalDimensions, type JSX } from "@opentui/solid"
 
@@ -14,7 +15,7 @@ const transparent = RGBA.fromInts(0, 0, 0, 0)
  * so the page looks like the TUI. In that theme a selected board row only changes its text color and keeps a
  * transparent background (`background.action.primary.selected`), and the plain "action" text is the base text color.
  */
-export const defaultTheme: BoardTheme = {
+export const defaultTheme: BoardTheme & DialogTheme = {
   text: { base: rgb("#eeeeee"), muted: rgb("#808080") },
   selected: { text: rgb("#fab283"), background: transparent },
   background: rgb("#0a0a0a"),
@@ -65,7 +66,7 @@ export interface WebHostOptions {
   onDirectory?: (directory: string) => void
   /** Signs the user out. When given, the project bar shows a "sign out" link and the "o" key runs it. */
   onSignOut?: () => void
-  theme?: BoardTheme
+  theme?: BoardTheme & DialogTheme
   openUrl?: (url: string) => void
   /**
    * The address that shows an agent session, which "Go to the session" opens in a new tab with `openUrl`. Omit it on a
@@ -87,6 +88,7 @@ const toastColor = (theme: BoardTheme, variant: ToastVariant) =>
  */
 export function createWebHost(options: WebHostOptions) {
   const theme = options.theme ?? defaultTheme
+  const sized = trackSize(options.renderer)
   const [directory, setDirectory] = createSignal<string | undefined>(options.directory)
   const [dialog, setDialog] = createSignal<OpenDialog | undefined>()
   const [toast, setToast] = createSignal<Toast | undefined>()
@@ -292,7 +294,8 @@ export function createWebHost(options: WebHostOptions) {
       })
     },
     directory,
-    rows: () => options.renderer.terminalHeight,
+    rows: () => sized.size().height,
+    columns: () => sized.size().width,
     Markdown: (props) => (
       <text wrapMode="word" fg={theme.text.base}>
         {props.content}
@@ -448,6 +451,9 @@ export function createWebHost(options: WebHostOptions) {
     App,
     host,
     chooseProject,
-    dispose: () => options.renderer.keyInput.off("keypress", handleKey),
+    dispose: () => {
+      options.renderer.keyInput.off("keypress", handleKey)
+      sized.dispose()
+    },
   }
 }

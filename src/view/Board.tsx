@@ -1,6 +1,5 @@
 /** @jsxImportSource @opentui/solid */
 import { RGBA } from "@opentui/core"
-import { useTerminalDimensions } from "@opentui/solid"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
 import { emptySnapshot, shareStructure, type Snapshot } from "../board.js"
 import { buildRoadmap } from "../roadmap.js"
@@ -35,8 +34,7 @@ export function Board(props: { host: BoardHost }) {
   const api = host.api
   const theme = host.theme
   // A phone has about 35 columns. Labels never wrap there: a label that does not fit ends in an ellipsis, and only prose wraps.
-  const dimensions = useTerminalDimensions()
-  const narrow = () => dimensions().width < 70
+  const narrow = () => host.columns() < 70
   const [snapshot, setSnapshot] = createSignal<Snapshot>(emptySnapshot)
   const snapTasks = createMemo(() => snapshot().tasks)
   const snapEntries = createMemo(() => snapshot().entries)
@@ -700,7 +698,7 @@ export function Board(props: { host: BoardHost }) {
                       return (
                         <box
                           flexDirection={narrow() ? "column" : "row"}
-$1backgroundColor={hot() ? theme.selected.background : undefined}
+                          backgroundColor={hot() ? theme.selected.background : undefined}
                           onMouseMove={(event: { stopPropagation(): void }) => {
                             stop(event)
                             setSelectedAgent(agent.sessionID)
@@ -714,7 +712,7 @@ $1backgroundColor={hot() ? theme.selected.background : undefined}
                         >
                           <text flexShrink={1} wrapMode="none" fg={hot() ? theme.selected.text : base}>
                             {item.pr ? `#${item.pr} ` : ""}
-                            {clip(item.title, narrow() ? Math.max(8, dimensions().width - 10 - (item.pr ? String(item.pr).length + 2 : 0)) : 70)}
+                            {clip(item.title, narrow() ? Math.max(8, host.columns() - 10 - (item.pr ? String(item.pr).length + 2 : 0)) : 70)}
                           </text>
                           <text flexShrink={0} fg={ramp(label()?.urgency ?? 1)}>
                             {`${narrow() ? "" : " "}(${label()?.label ?? item.state})`}
@@ -735,7 +733,7 @@ $1backgroundColor={hot() ? theme.selected.background : undefined}
                       return (
                         <box
                           flexDirection={narrow() ? "column" : "row"}
-$1backgroundColor={hot() ? theme.selected.background : undefined}
+                          backgroundColor={hot() ? theme.selected.background : undefined}
                           onMouseMove={(event: { stopPropagation(): void }) => {
                             stop(event)
                             setSelectedAgent(agent.sessionID)
@@ -748,7 +746,7 @@ $1backgroundColor={hot() ? theme.selected.background : undefined}
                           }}
                         >
                           <text flexShrink={1} wrapMode="none" fg={hot() ? theme.selected.text : base}>
-                            {clip(item.title, narrow() ? Math.max(8, dimensions().width - 10) : 70)}
+                            {clip(item.title, narrow() ? Math.max(8, host.columns() - 10) : 70)}
                           </text>
                           <text flexShrink={0} fg={ramp(status()?.urgency ?? 1)}>
                             {`${narrow() ? "" : " "}(${status()?.label ?? item.status})`}
@@ -765,6 +763,11 @@ $1backgroundColor={hot() ? theme.selected.background : undefined}
       </For>
     </box>
   )
+  const prsByTask = createMemo(() => {
+    const byTask = new Map<string, string[]>()
+    for (const entry of snapEntries()) byTask.set(entry.task, [...(byTask.get(entry.task) ?? []), entry.pr ? `#${entry.pr}` : "PR"])
+    return byTask
+  })
   const [roadmapWidth, setRoadmapWidth] = createSignal(0)
   const [prsWidth, setPrsWidth] = createSignal(0)
   const badge = (id: Tab) =>
@@ -892,8 +895,9 @@ $1backgroundColor={hot() ? theme.selected.background : undefined}
           const firstArchived = () => startsArchive(roadmapRows(), roadmapRows().indexOf(row))
           const statusText = () => (row.archived ? "" : ` (${status()?.label ?? row.task.status})`)
           const agentText = () => (row.task.agent && !row.archived ? `${row.task.agent}: ` : "")
+          const prText = () => (row.archived ? "" : (prsByTask().get(row.task.id) ?? []).map((pr) => ` ${pr}`).join(""))
           const titleMax = () =>
-            roadmapWidth() > 0 ? Math.max(8, roadmapWidth() - row.prefix.length - agentText().length - statusText().length) : 60
+            roadmapWidth() > 0 ? Math.max(8, roadmapWidth() - row.prefix.length - agentText().length - prText().length - statusText().length) : 60
           return (
             <box flexDirection="column">
               <Show when={firstArchived()}>
@@ -925,6 +929,11 @@ $1backgroundColor={hot() ? theme.selected.background : undefined}
                 <text flexShrink={1} wrapMode="none" fg={fg()}>
                   {clip(row.task.title, titleMax())}
                 </text>
+                <Show when={prText()}>
+                  <text flexShrink={0} fg={treeGray}>
+                    {prText()}
+                  </text>
+                </Show>
                 <text flexShrink={0} fg={row.archived ? treeGray : ramp(status()?.urgency ?? 1)}>
                   {statusText()}
                 </text>

@@ -26,18 +26,22 @@ export interface BoardTheme {
   text: { base: RGBA; muted: RGBA }
   /** A selected row of the board. In OpenCode's default theme the text turns orange and the background stays transparent. */
   selected: { text: RGBA; background: RGBA }
-  /** The page behind everything. */
-  background: RGBA
-  /** Dialog panel (`base`) and toast (`high`) backgrounds. */
-  raised: { base: RGBA; high: RGBA }
-  /** The focused row of a dialog list: dark text on the accent color. */
-  focused: { text: RGBA; background: RGBA }
   action: RGBA
   info: RGBA
   success: RGBA
   warning: RGBA
   error: RGBA
   border: RGBA
+}
+
+/** What a host needs to draw its own dialogs and toasts. The TUI has none of it: OpenCode draws them. */
+export interface DialogTheme {
+  /** The page behind everything. */
+  background: RGBA
+  /** Dialog panel (`base`) and toast (`high`) backgrounds. */
+  raised: { base: RGBA; high: RGBA }
+  /** The focused row of a dialog list: dark text on the accent color. */
+  focused: { text: RGBA; background: RGBA }
 }
 
 export type ToastVariant = "success" | "warning" | "error" | "info"
@@ -113,6 +117,8 @@ export interface BoardHost {
   directory(): string | undefined
   /** Terminal height in rows; the view sizes its dialogs from it. */
   rows(): number
+  /** Width in columns of the area the board is drawn in, reactive. The view switches to its narrow layout below 70. */
+  columns(): number
   /** Renders markdown. A host without syntax highlighting shows the text as it is. */
   Markdown(props: { content: string; streaming?: boolean }): JSX.Element
 }
