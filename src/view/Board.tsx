@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import { RGBA } from "@opentui/core"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
-import { emptySnapshot, type Snapshot } from "../board.js"
+import { emptySnapshot, shareStructure, type Snapshot } from "../board.js"
 import { buildRoadmap } from "../roadmap.js"
 import { isActive, lastSeen } from "../agents.js"
 import { canArchive, deletionScope, TASK_STATUSES, type Task } from "../tasks.js"
@@ -34,6 +34,12 @@ export function Board(props: { host: BoardHost }) {
   const api = host.api
   const theme = host.theme
   const [snapshot, setSnapshot] = createSignal<Snapshot>(emptySnapshot)
+  const snapTasks = createMemo(() => snapshot().tasks)
+  const snapEntries = createMemo(() => snapshot().entries)
+  const snapQuestions = createMemo(() => snapshot().questions)
+  const snapStates = createMemo(() => snapshot().states)
+  const snapAgents = createMemo(() => snapshot().agents)
+  const snapQueue = createMemo(() => snapshot().queue)
   const [tab, setTab] = createSignal<Tab>("prs")
   const [selectedTask, setSelectedTask] = createSignal<string | undefined>()
   const [selectedPr, setSelectedPr] = createSignal<string | undefined>()
@@ -49,7 +55,7 @@ export function Board(props: { host: BoardHost }) {
     void api
       .list()
       .then((next) => {
-        if (ticket === latest) setSnapshot(next)
+        if (ticket === latest) setSnapshot((previous) => shareStructure(previous, next))
       })
       .catch(() => {
         if (ticket === latest) subscribe()
@@ -120,7 +126,7 @@ export function Board(props: { host: BoardHost }) {
   }
 
   const deleteTask = async (task: Task) => {
-    const { subtasks, prs } = deletionScope(snapshot().tasks, snapshot().entries, task.id)
+    const { subtasks, prs } = deletionScope(snapTasks(), snapEntries(), task.id)
     const effects = [
       subtasks.length ? `${subtasks.length} subtask${subtasks.length === 1 ? "" : "s"}` : "",
       prs.length ? `${prs.length} PR${prs.length === 1 ? "" : "s"} on the board (${prs.map((e) => (e.pr ? `#${e.pr}` : "PR")).join(", ")})` : "",
@@ -148,8 +154,8 @@ export function Board(props: { host: BoardHost }) {
   }
 
   const pickTask = async (task: Task) => {
-    const prs = snapshot().entries.filter((e) => e.task === task.id)
-    const archivable = canArchive(snapshot().tasks, task)
+    const prs = snapEntries().filter((e) => e.task === task.id)
+    const archivable = canArchive(snapTasks(), task)
     const choice = await host.dialogs.select<string>({
       title: task.title,
       options: [
@@ -184,7 +190,7 @@ export function Board(props: { host: BoardHost }) {
   }
 
   const pick = async (entry: { url: string; pr: number | null; task: string; title: string; sessionID: string | null }) => {
-    const owner = snapshot().tasks.find((t) => t.id === entry.task)
+    const owner = snapTasks().find((t) => t.id === entry.task)
     const choice = await host.dialogs.select<"browser" | "session" | "task">({
       title: `${entry.pr ? `#${entry.pr} ` : ""}${entry.title}`,
       options: [
@@ -360,7 +366,7 @@ export function Board(props: { host: BoardHost }) {
   }
 
   const runAnswer = async (id: string) => {
-    const find = () => snapshot().questions.find((x) => x.id === id)
+    const find = () => snapQuestions().find((x) => x.id === id)
     const send = async (run: () => Promise<unknown>, done: string) => {
       try {
         await run()
@@ -493,7 +499,7 @@ export function Board(props: { host: BoardHost }) {
   const flip = () => cycle(1)
   const close = () => host.navigation.close()
 
-  const pending = createMemo(() => snapshot().questions.filter((q) => q.status === "pending"))
+  const pending = createMemo(() => snapQuestions().filter((q) => q.status === "pending"))
   const [selectedId, setSelectedId] = createSignal<string | undefined>()
   const selectedIndex = createMemo(() => {
     const index = pending().findIndex((q) => q.id === selectedId())
@@ -506,7 +512,7 @@ export function Board(props: { host: BoardHost }) {
   }
   const onQuestions = () => tab() === "questions" && !busy() && pending().length > 0
   const onRoadmap = () => tab() === "roadmap" && !busy() && roadmapRows().length > 0
-  const onPrs = () => tab() === "prs" && !busy() && snapshot().entries.length > 0
+  const onPrs = () => tab() === "prs" && !busy() && snapEntries().length > 0
   const roadmapIndex = () => {
     const index = roadmapRows().findIndex((row) => row.task.id === selectedTask())
     return index === -1 ? 0 : index
@@ -612,14 +618,14 @@ export function Board(props: { host: BoardHost }) {
     { id: "the-board.close.q", title: "Board: close (q)", bind: "q", hidden: true, run: close },
   ])
   const groups = createMemo(() =>
-    snapshot()
-      .states.toSorted((a, b) => a.urgency - b.urgency)
-      .map((state) => ({ state, entries: snapshot().entries.filter((e) => e.state === state.id) }))
+    snapStates()
+      .toSorted((a, b) => a.urgency - b.urgency)
+      .map((state) => ({ state, entries: snapEntries().filter((e) => e.state === state.id) }))
       .filter((g) => g.entries.length > 0),
   )
-  const roadmapRows = createMemo(() => buildRoadmap(snapshot().tasks))
+  const roadmapRows = createMemo(() => buildRoadmap(snapTasks()))
 
-  const agents = createMemo(() => snapshot().agents)
+  const agents = createMemo(() => snapAgents())
   const [selectedAgent, setSelectedAgent] = createSignal<string | undefined>()
   const agentIndex = () => {
     const index = agents().findIndex((a) => a.sessionID === selectedAgent())
@@ -639,12 +645,12 @@ export function Board(props: { host: BoardHost }) {
   const [hoverItem, setHoverItem] = createSignal<string | undefined>()
   const stop = (event: { stopPropagation(): void }) => event.stopPropagation()
   const openAgentPr = (url: string, sessionID: string) => {
-    const entry = snapshot().entries.find((e) => e.url === url)
+    const entry = snapEntries().find((e) => e.url === url)
     if (entry) return void pick(entry)
     openSession(sessionID, "This PR")
   }
   const openAgentTask = (id: string, sessionID: string) => {
-    const task = snapshot().tasks.find((t) => t.id === id)
+    const task = snapTasks().find((t) => t.id === id)
     if (task) return void pickTask(task)
     openSession(sessionID, "This task")
   }
@@ -684,7 +690,7 @@ export function Board(props: { host: BoardHost }) {
                 <box border borderStyle="rounded" borderColor={border} bottomTitle={` PRs (${agent.prs.length}) `} flexDirection="column" paddingLeft={1} paddingRight={1}>
                   <For each={agent.prs}>
                     {(item) => {
-                      const label = () => snapshot().states.find((s) => s.id === item.state)
+                      const label = () => snapStates().find((s) => s.id === item.state)
                       const key = `pr:${item.url}`
                       const hot = () => hoverItem() === key
                       return (
@@ -759,12 +765,12 @@ export function Board(props: { host: BoardHost }) {
   const [prsWidth, setPrsWidth] = createSignal(0)
   const badge = (id: Tab) =>
     id === "prs"
-      ? snapshot().entries.length
+      ? snapEntries().length
       : id === "questions"
         ? pending().length
         : id === "agents"
-          ? snapshot().agents.filter(isActive).length
-          : snapshot().tasks.filter((t) => !t.archived).length
+          ? snapAgents().filter(isActive).length
+          : snapTasks().filter((t) => !t.archived).length
 
   const Tabs = () => (
     <box flexDirection="row" gap={1} border={["bottom"]} borderStyle="single" borderColor={border} flexShrink={0}>
@@ -948,7 +954,7 @@ export function Board(props: { host: BoardHost }) {
   )
 
   const Queue = () => {
-    const q = () => snapshot().queue
+    const q = () => snapQueue()
     const [hovered, setHovered] = createSignal<string>()
     const hover = (id: string) => (hovered() === id ? theme.selected.background : undefined)
     const open = (id: string, description: string, sessionID: string | undefined) =>

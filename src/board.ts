@@ -29,3 +29,35 @@ export const emptySnapshot: Snapshot = {
   agents: [],
   queue: { capacity: 0, used: 0, freeMemoryMb: 0, memPercent: 0, cpuPercent: 0, jobs: [], recent: [] },
 }
+
+const keyOf = (item: unknown, index: number) => {
+  const value = item as { id?: unknown; url?: unknown; sessionID?: unknown } | null
+  return String(value?.id ?? value?.url ?? value?.sessionID ?? index)
+}
+
+const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b)
+
+/**
+ * The next snapshot, with the objects of the previous one wherever the data is the same. The board reloads every few
+ * seconds and the view rebuilds whatever it reads from a new object, so a project with hundreds of tasks stalled the page
+ * each time even when nothing had changed. A part, or an item of a list, that did not change keeps its identity.
+ */
+export function shareStructure(previous: Snapshot, next: Snapshot): Snapshot {
+  const out: Record<string, unknown> = { ...next }
+  for (const key of Object.keys(next) as (keyof Snapshot)[]) {
+    const before = previous[key] as unknown
+    const after = next[key] as unknown
+    if (same(before, after)) {
+      out[key] = before
+      continue
+    }
+    if (!Array.isArray(before) || !Array.isArray(after)) continue
+    const old = new Map(before.map((item, index) => [keyOf(item, index), item]))
+    const items = after.map((item, index) => {
+      const match = old.get(keyOf(item, index))
+      return match !== undefined && same(match, item) ? match : item
+    })
+    out[key] = items.length === before.length && items.every((item, index) => item === before[index]) ? before : items
+  }
+  return out as Snapshot
+}

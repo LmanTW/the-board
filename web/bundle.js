@@ -38860,8 +38860,8 @@ var init_Code = __esm({
       // The delta state while it still describes the block: the same client and filetype, and still eligible.
       currentDeltas() {
         const deltas = this._deltas;
-        const same = deltas?.client === this._treeSitterClient && deltas.filetype === this._filetype;
-        return same && this.deltasAllowed() ? deltas : void 0;
+        const same2 = deltas?.client === this._treeSitterClient && deltas.filetype === this._filetype;
+        return same2 && this.deltasAllowed() ? deltas : void 0;
       }
       async startHighlight() {
         const deltas = this.currentDeltas();
@@ -58726,8 +58726,8 @@ var init_Markdown = __esm({
             this.afterChange(index, refresh, true);
             return;
           }
-          const same = old?.record.kind === block.kind || isProse(block.kind) && isProse(old?.record.kind ?? -1);
-          const reuse = leaf && same && old.default === old.renderable ? old.default : void 0;
+          const same2 = old?.record.kind === block.kind || isProse(block.kind) && isProse(old?.record.kind ?? -1);
+          const reuse = leaf && same2 && old.default === old.renderable ? old.default : void 0;
           this._shown.push({ record: block, default: reuse });
           if (reuse) old.renderable = void 0;
           if (!this.isHidden(index)) this.show(index, void 0, refresh);
@@ -59116,8 +59116,8 @@ var init_Markdown = __esm({
             attributes: style ? createTextAttributes(style) : base.attributes
           };
           const [shownChunk, ...rest] = shown.marker.chunks;
-          const same = rest.length === 0 && shownChunk?.text === chunk.text && colorsEqual(shownChunk.fg, chunk.fg) && colorsEqual(shownChunk.bg, chunk.bg) && shownChunk.attributes === chunk.attributes;
-          if (!same) shown.marker.content = new StyledText([chunk]);
+          const same2 = rest.length === 0 && shownChunk?.text === chunk.text && colorsEqual(shownChunk.fg, chunk.fg) && colorsEqual(shownChunk.bg, chunk.bg) && shownChunk.attributes === chunk.attributes;
+          if (!same2) shown.marker.content = new StyledText([chunk]);
           if (shown.gap !== gap) shown.container.rowGap = shown.gap = gap;
         }
       }
@@ -68282,7 +68282,26 @@ var init_board_signin = __esm({
 });
 
 // ../../../../src/board.ts
-var emptySnapshot;
+function shareStructure(previous, next) {
+  const out = { ...next };
+  for (const key of Object.keys(next)) {
+    const before = previous[key];
+    const after = next[key];
+    if (same(before, after)) {
+      out[key] = before;
+      continue;
+    }
+    if (!Array.isArray(before) || !Array.isArray(after)) continue;
+    const old = new Map(before.map((item, index) => [keyOf(item, index), item]));
+    const items = after.map((item, index) => {
+      const match = old.get(keyOf(item, index));
+      return match !== void 0 && same(match, item) ? match : item;
+    });
+    out[key] = items.length === before.length && items.every((item, index) => item === before[index]) ? before : items;
+  }
+  return out;
+}
+var emptySnapshot, keyOf, same;
 var init_board = __esm({
   "../../../../src/board.ts"() {
     "use strict";
@@ -68294,6 +68313,11 @@ var init_board = __esm({
       agents: [],
       queue: { capacity: 0, used: 0, freeMemoryMb: 0, memPercent: 0, cpuPercent: 0, jobs: [], recent: [] }
     };
+    keyOf = (item, index) => {
+      const value = item;
+      return String(value?.id ?? value?.url ?? value?.sessionID ?? index);
+    };
+    same = (a, b2) => a === b2 || JSON.stringify(a) === JSON.stringify(b2);
   }
 });
 
@@ -68405,6 +68429,12 @@ function Board(props) {
   const api = host.api;
   const theme = host.theme;
   const [snapshot, setSnapshot] = createSignal(emptySnapshot);
+  const snapTasks = createMemo(() => snapshot().tasks);
+  const snapEntries = createMemo(() => snapshot().entries);
+  const snapQuestions = createMemo(() => snapshot().questions);
+  const snapStates = createMemo(() => snapshot().states);
+  const snapAgents = createMemo(() => snapshot().agents);
+  const snapQueue = createMemo(() => snapshot().queue);
   const [tab, setTab] = createSignal("prs");
   const [selectedTask, setSelectedTask] = createSignal();
   const [selectedPr, setSelectedPr] = createSignal();
@@ -68417,7 +68447,7 @@ function Board(props) {
   const load = () => {
     const ticket = ++latest;
     void api.list().then((next) => {
-      if (ticket === latest) setSnapshot(next);
+      if (ticket === latest) setSnapshot((previous) => shareStructure(previous, next));
     }).catch(() => {
       if (ticket === latest) subscribe();
     });
@@ -68478,7 +68508,7 @@ function Board(props) {
     const {
       subtasks,
       prs
-    } = deletionScope(snapshot().tasks, snapshot().entries, task.id);
+    } = deletionScope(snapTasks(), snapEntries(), task.id);
     const effects = [subtasks.length ? `${subtasks.length} subtask${subtasks.length === 1 ? "" : "s"}` : "", prs.length ? `${prs.length} PR${prs.length === 1 ? "" : "s"} on the board (${prs.map((e3) => e3.pr ? `#${e3.pr}` : "PR").join(", ")})` : ""].filter(Boolean);
     const choice = await host.dialogs.select({
       title: `Delete "${task.title}"?`,
@@ -68504,8 +68534,8 @@ function Board(props) {
     }
   };
   const pickTask = async (task) => {
-    const prs = snapshot().entries.filter((e3) => e3.task === task.id);
-    const archivable = canArchive(snapshot().tasks, task);
+    const prs = snapEntries().filter((e3) => e3.task === task.id);
+    const archivable = canArchive(snapTasks(), task);
     const choice = await host.dialogs.select({
       title: task.title,
       options: [{
@@ -68548,7 +68578,7 @@ function Board(props) {
     }
   };
   const pick = async (entry) => {
-    const owner = snapshot().tasks.find((t2) => t2.id === entry.task);
+    const owner = snapTasks().find((t2) => t2.id === entry.task);
     const choice = await host.dialogs.select({
       title: `${entry.pr ? `#${entry.pr} ` : ""}${entry.title}`,
       options: [{
@@ -68836,7 +68866,7 @@ function Board(props) {
     }
   };
   const runAnswer = async (id) => {
-    const find = () => snapshot().questions.find((x) => x.id === id);
+    const find = () => snapQuestions().find((x) => x.id === id);
     const send = async (run, done) => {
       try {
         await run();
@@ -69009,7 +69039,7 @@ function Board(props) {
   };
   const flip = () => cycle(1);
   const close = () => host.navigation.close();
-  const pending = createMemo(() => snapshot().questions.filter((q2) => q2.status === "pending"));
+  const pending = createMemo(() => snapQuestions().filter((q2) => q2.status === "pending"));
   const [selectedId, setSelectedId] = createSignal();
   const selectedIndex = createMemo(() => {
     const index = pending().findIndex((q2) => q2.id === selectedId());
@@ -69022,7 +69052,7 @@ function Board(props) {
   };
   const onQuestions = () => tab() === "questions" && !busy() && pending().length > 0;
   const onRoadmap = () => tab() === "roadmap" && !busy() && roadmapRows().length > 0;
-  const onPrs = () => tab() === "prs" && !busy() && snapshot().entries.length > 0;
+  const onPrs = () => tab() === "prs" && !busy() && snapEntries().length > 0;
   const roadmapIndex = () => {
     const index = roadmapRows().findIndex((row) => row.task.id === selectedTask());
     return index === -1 ? 0 : index;
@@ -69214,12 +69244,12 @@ function Board(props) {
     hidden: true,
     run: close
   }]);
-  const groups = createMemo(() => snapshot().states.toSorted((a, b2) => a.urgency - b2.urgency).map((state) => ({
+  const groups = createMemo(() => snapStates().toSorted((a, b2) => a.urgency - b2.urgency).map((state) => ({
     state,
-    entries: snapshot().entries.filter((e3) => e3.state === state.id)
+    entries: snapEntries().filter((e3) => e3.state === state.id)
   })).filter((g) => g.entries.length > 0));
-  const roadmapRows = createMemo(() => buildRoadmap(snapshot().tasks));
-  const agents = createMemo(() => snapshot().agents);
+  const roadmapRows = createMemo(() => buildRoadmap(snapTasks()));
+  const agents = createMemo(() => snapAgents());
   const [selectedAgent, setSelectedAgent] = createSignal();
   const agentIndex = () => {
     const index = agents().findIndex((a) => a.sessionID === selectedAgent());
@@ -69237,12 +69267,12 @@ function Board(props) {
   const [hoverItem, setHoverItem] = createSignal();
   const stop = (event) => event.stopPropagation();
   const openAgentPr = (url, sessionID) => {
-    const entry = snapshot().entries.find((e3) => e3.url === url);
+    const entry = snapEntries().find((e3) => e3.url === url);
     if (entry) return void pick(entry);
     openSession(sessionID, "This PR");
   };
   const openAgentTask = (id, sessionID) => {
-    const task = snapshot().tasks.find((t2) => t2.id === id);
+    const task = snapTasks().find((t2) => t2.id === id);
     if (task) return void pickTask(task);
     openSession(sessionID, "This task");
   };
@@ -69315,7 +69345,7 @@ function Board(props) {
                   return agent.prs;
                 },
                 children: (item) => {
-                  const label = () => snapshot().states.find((s) => s.id === item.state);
+                  const label = () => snapStates().find((s) => s.id === item.state);
                   const key = `pr:${item.url}`;
                   const hot = () => hoverItem() === key;
                   return (() => {
@@ -69439,7 +69469,7 @@ function Board(props) {
   })();
   const [roadmapWidth, setRoadmapWidth] = createSignal(0);
   const [prsWidth, setPrsWidth] = createSignal(0);
-  const badge = (id) => id === "prs" ? snapshot().entries.length : id === "questions" ? pending().length : id === "agents" ? snapshot().agents.filter(isActive).length : snapshot().tasks.filter((t2) => !t2.archived).length;
+  const badge = (id) => id === "prs" ? snapEntries().length : id === "questions" ? pending().length : id === "agents" ? snapAgents().filter(isActive).length : snapTasks().filter((t2) => !t2.archived).length;
   const Tabs = () => (() => {
     var _el$49 = createElement("box"), _el$50 = createElement("box"), _el$51 = createElement("box"), _el$52 = createElement("text");
     insertNode(_el$49, _el$50);
@@ -69777,7 +69807,7 @@ function Board(props) {
     return _el$83;
   })();
   const Queue = () => {
-    const q2 = () => snapshot().queue;
+    const q2 = () => snapQueue();
     const [hovered, setHovered] = createSignal();
     const hover = (id) => hovered() === id ? theme.selected.background : void 0;
     const open2 = (id, description, sessionID) => openSession(sessionID ?? null, `"${description}" (${id})`, "It was queued before sessions were recorded.");
