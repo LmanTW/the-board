@@ -4,6 +4,10 @@
 
 First public release.
 
+- Every queued job runs in a cgroup v2 of its own with a memory limit the kernel enforces (its budget times `hardLimitFactor`),
+  no swap, and the whole job killed together, so a program that allocates faster than the once-a-second poll cannot take the
+  host out of memory. All jobs together are held to `totalBudgetPercent` of the RAM, and their processes are first in line for
+  the kernel's OOM killer. Where cgroups cannot be written the queue falls back to the poll; `hardLimit: false` turns it off.
 - GitLab merge requests work like GitHub pull requests: the same PR tools, the same watcher (comments, discussions, reviews,
   approvals, pipeline jobs, conflicts, new commits, merged, closed) and the same board, through `glab`. A `/merge_requests/`
   URL is GitLab, so nothing needs setting; `pr_create` picks the host from the git remote, and `gitlabHosts` names a

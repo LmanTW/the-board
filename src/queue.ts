@@ -4,6 +4,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renam
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { createJail, readJail, removeJail, sweepJails } from "./cgroup.js"
 import { fence, formatWake } from "./format.js"
 import { bootId, freeMemoryMb, isAlive, lastCheck, readExit, readProc, readTail, sessionUsage, systemUsage, totalMemoryMb } from "./proc.js"
 
@@ -23,6 +24,15 @@ export type QueueOptions = {
   /** An absolute limit in MB for a weight, instead of its percentage. */
   minFreeMb: Partial<Record<Weight, number>>
   budgetMb: Partial<Record<Weight, number>>
+  /**
+   * Run every job in a cgroup of its own with a memory limit the kernel enforces, so a program that allocates fast cannot
+   * take the host out of memory between two polls. Falls back to the polling alone where cgroups cannot be written.
+   */
+  hardLimit: boolean
+  /** The kernel's limit is the job's budget times this, so the poll catches ordinary overuse first with its clear message. */
+  hardLimitFactor: number
+  /** All jobs together may hold at most this share of the machine's RAM. */
+  totalBudgetPercent: number
   defaultTimeoutSec: number
   maxTimeoutSec: number
   maxWaitSec: number
@@ -42,6 +52,9 @@ export const DEFAULTS: QueueOptions = {
   budgetPercent: { light: 12.5, heavy: 50, watch: 12.5 },
   minFreeMb: {},
   budgetMb: {},
+  hardLimit: true,
+  hardLimitFactor: 1.25,
+  totalBudgetPercent: 85,
   defaultTimeoutSec: 1800,
   maxTimeoutSec: 7200,
   maxWaitSec: 3600,
@@ -74,6 +87,8 @@ export type JobResult = {
   cancelled: boolean
   outputLimit: boolean
   overBudget: boolean
+  /** Set when the kernel killed the job at its hard memory limit (MB), not the poll. */
+  hardLimitMb?: number
   weight: Weight
   peakMb: number
   budgetMb: number
@@ -135,6 +150,9 @@ type Persisted = Omit<JobInfo, "budgetMb" | "paused"> & {
   pidStart: string | null
   logFile: string
   exitFile: string
+  /** The job's cgroup, when it has one (see `hardLimit`). */
+  jail?: string
+  hardMb?: number
 }
 
 type Undelivered = {
@@ -159,6 +177,8 @@ const FLUSH_EVERY_MS = 15_000
 // sent, and nothing else would ever remove it.
 const STALE_MS = 24 * 60 * 60 * 1000
 const LOG_KEEP_MS = 7 * 24 * 60 * 60 * 1000
+// $1 the command, $2 its log, $3 where the exit code goes, $4 the jail (empty without one).
+const RUN_SCRIPT = String.raw`bash -c 'if [ -n "$4" ]; then echo $$ >"$4/cgroup.procs" 2>/dev/null; fi; echo 800 >/proc/self/oom_score_adj 2>/dev/null; exec bash -c "$1"' _ "$1" "$2" "$3" "$4" >>"$2" 2>&1 </dev/null; echo $? >"$3"`
 const NIX_PATHS = [join(homedir(), ".nix-profile", "bin"), "/nix/var/nix/profiles/default/bin"]
 
 // The server may evaluate this module once per project, and again on every reload. What decides whether a queue can be
@@ -363,6 +383,7 @@ export class CommandQueue {
   }
 
   private prune() {
+    sweepJails(new Set(this.jobs.flatMap((j) => (j.jail ? [j.jail] : []))))
     try {
       const keep = new Set(this.jobs.flatMap((j) => [j.logFile, j.exitFile]))
       for (const r of this.recent) keep.add(r.logFile)
@@ -618,6 +639,11 @@ export class CommandQueue {
     }
   }
 
+  private totalBudgetMb() {
+    const total = totalMemoryMb()
+    return total ? (total * this.options.totalBudgetPercent) / 100 : undefined
+  }
+
   private budget(weight: Weight) {
     return memoryLimit(this.options, "budget", weight)
   }
@@ -644,9 +670,15 @@ export class CommandQueue {
   private start(job: Persisted) {
     mkdirSync(this.options.logDir, { recursive: true })
     rmSync(job.exitFile, { force: true })
+    // The job's processes go into their jail, and are the first the kernel picks if the host runs out of memory anyway. The
+    // shell around them stays outside, so it still writes the exit code (137) of a job the kernel killed.
+    const budget = this.budget(job.weight)
+    job.hardMb = Math.round(budget * Math.max(1, this.options.hardLimitFactor))
+    job.jail = this.options.hardLimit ? createJail(job.id, { limitMb: job.hardMb }, this.totalBudgetMb()) : undefined
+    if (this.options.hardLimit && !job.jail) this.note("nojail", `no memory jail for ${job.id}: cgroups cannot be written here, so only the poll limits its memory`, 60 * 60_000)
     const child = spawn(
       "nice",
-      ["-n", "10", "bash", "-c", 'bash -c "$1" >>"$2" 2>&1 </dev/null; echo $? >"$3"', "_", job.wrapped, job.logFile, job.exitFile],
+      ["-n", "10", "bash", "-c", RUN_SCRIPT, "_", job.wrapped, job.logFile, job.exitFile, job.jail ?? ""],
       {
         cwd: job.cwd,
         detached: true,
@@ -678,8 +710,12 @@ export class CommandQueue {
 
   private complete(job: Persisted, exitCode: number | null, lost = false) {
     this.jobs = this.jobs.filter((j) => j !== job)
-    const reason = this.killed.get(job.id)
+    const jail = readJail(job.jail)
+    // The kernel killed it at the hard limit, between two polls: the same outcome as the poll killing it over budget.
+    const reason = this.killed.get(job.id) ?? (jail.kills > 0 ? ("budget" as const) : undefined)
+    const hardKilled = jail.kills > 0 && this.killed.get(job.id) === undefined
     this.killed.delete(job.id)
+    removeJail(job.jail)
     const now = Date.now()
     const startedAt = job.startedAt ?? now
     const result: JobResult = {
@@ -689,8 +725,9 @@ export class CommandQueue {
       cancelled: reason === "cancel",
       outputLimit: reason === "output",
       overBudget: reason === "budget",
+      hardLimitMb: hardKilled ? job.hardMb : undefined,
       weight: job.weight,
-      peakMb: job.peakMb,
+      peakMb: Math.max(job.peakMb, hardKilled ? (job.hardMb ?? 0) : 0),
       budgetMb: this.budget(job.weight),
       lost,
       restored: job.restored,
@@ -710,7 +747,7 @@ export class CommandQueue {
         ranMs: result.ranMs,
         logFile: job.logFile,
         finishedAt: now,
-        peakMb: job.peakMb,
+        peakMb: result.peakMb,
         overBudget: result.overBudget,
         projectID: job.projectID,
         sessionID: job.sessionID,
@@ -865,7 +902,7 @@ export class CommandQueue {
         continue
       }
       if (!isAlive(job)) {
-        if (this.killed.has(job.id)) this.complete(job, null)
+        if (this.killed.has(job.id) || readJail(job.jail).kills > 0) this.complete(job, null)
         else if (job.attempts < MAX_ATTEMPTS) {
           job.state = "queued"
           job.startedAt = null

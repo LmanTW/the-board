@@ -41,6 +41,9 @@ one, the watcher still reports every review and comment from anyone other than y
 | `budgetPercent`     | `{ light: 12.5, heavy: 50, watch: 12.5 }`        | Memory a job's processes may use, as a percentage of the machine's RAM. A job over it is killed and reported as such. |
 | `minFreeMb`         | none                                              | A limit in MB for a weight, instead of its percentage.                           |
 | `budgetMb`          | none                                              | A budget in MB for a weight, instead of its percentage.                          |
+| `hardLimit`         | `true`                                            | Run every job in a cgroup with a memory limit the kernel enforces (see below). `false` leaves only the poll. |
+| `hardLimitFactor`   | `1.25`                                            | The kernel's limit for a job is its budget times this, so the poll catches ordinary overuse first. |
+| `totalBudgetPercent`| `85`                                              | All running jobs together may hold at most this share of the machine's RAM. |
 | `defaultTimeoutSec` | `1800`                                            | Timeout of a command that gives none.                                            |
 | `maxTimeoutSec`     | `7200`                                            | Upper limit for any timeout.                                                     |
 | `maxWaitSec`        | `3600`                                            | A job still waiting for a slot after this long is dropped.                       |
@@ -52,6 +55,20 @@ The memory limits follow the machine's RAM: on a 16 GB machine the defaults are 
 2 GB of budget, and on a 64 GB machine a heavy job may use 32 GB. Set a percentage for a weight with `minFreePercent` or
 `budgetPercent`, or a fixed size with `minFreeMb` or `budgetMb`, which wins over the percentage for that weight. All four
 merge with the defaults, so you can set one weight and keep the others.
+
+### A limit the kernel enforces
+
+The queue polls a job's memory once a second and kills it when it is over budget. A program that allocates a few GB in
+under a second is past that before the next poll, and the host runs out of memory. So each job also runs in a cgroup v2 of
+its own (`/sys/fs/cgroup/the-board-queue/<job id>`) with `memory.max` set to its budget times `hardLimitFactor`, no swap, and
+`memory.oom.group`, so the kernel kills the job and everything it started the moment it crosses the limit. One more limit
+holds all jobs together to `totalBudgetPercent` of the RAM. The job's processes also get `oom_score_adj` 800: if the host
+runs out of memory anyway, the kernel picks them first and not the OpenCode servers. A job the kernel killed is reported as
+over budget, with the hard limit in the message.
+
+It needs Linux with cgroup v2, the memory controller, and permission to make folders there (root, or a cgroup the user
+owns). Where that is missing the queue says so once an hour in `wake.log` and runs the job with the poll alone. A command that
+starts a daemon outside its own process tree, such as a Nix daemon or a container engine, is not limited for that part.
 
 A timeout sends `SIGTERM` and then, 5 seconds later, `SIGKILL` to the job's whole process group.
 

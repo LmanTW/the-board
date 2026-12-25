@@ -25,7 +25,7 @@ raw `gh` and shell, so what you see on the board is what is actually going on.
 - **Questions.** `board_ask` puts a question, with options and a recommended answer, in your inbox instead of ending
   the agent's turn with a question in chat. You answer from the board and the agent wakes up with the answer.
 - **Command queue.** `run_queued` runs tests, builds and other heavy commands with a concurrency limit, a free-memory
-  check, a per-command memory budget and timeouts. Jobs survive plugin reloads and server restarts, and a background
+  check, a per-command memory budget the kernel enforces (a cgroup per job) and timeouts. Jobs survive plugin reloads and server restarts, and a background
   job wakes the agent when it finishes.
 - **Wake-ups.** Everything that happens to a PR, finished commands and answered questions arrive as a new message in the session that asked.
   Everything that is ready for a session within a few seconds (command results, watcher results, answers to
@@ -40,7 +40,7 @@ raw `gh` and shell, so what you see on the board is what is actually going on.
 ## Requirements
 
 - OpenCode 2.x.
-- Linux. The queue reads `/proc` to measure memory and to find a job's processes.
+- Linux. The queue reads `/proc` to measure memory and to find a job's processes, and uses cgroup v2 for a memory limit the kernel enforces (without it, the queue only polls).
 - [`gh`](https://cli.github.com), authenticated (`gh auth status`), for GitHub pull requests.
 - [`glab`](https://gitlab.com/gitlab-org/cli), authenticated (`glab auth status`), for GitLab merge requests, on gitlab.com or a self-hosted GitLab. Install the one for the host you use.
 - [Bun](https://bun.sh) is only needed to run the tests.
