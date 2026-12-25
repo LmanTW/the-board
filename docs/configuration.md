@@ -24,6 +24,7 @@ Options go in the plugin entry of `opencode.jsonc`. Every option is optional.
 | `context`       | `true`                                          | Add the board rules ([`AGENTS.md`](../AGENTS.md)) to the system prompt. `false` leaves them out.      |
 | `reviewRequest` | `"@claude review this pull request."`           | Comment `pr_create` posts on a new PR. Use another text for another reviewer, or `false` to post none. Claude only reacts to a comment that starts with `@claude review`. |
 | `web`           | `true`                                          | Serve the web board at `/api/board` on the OpenCode server's port.                                    |
+| `gitlabHosts`   | `[]`                                            | Hosts that are GitLab although the name does not say so, for example `["code.example.com"]`. `pr_create` opens a merge request with `glab` when the git remote is on one of them or its name contains `gitlab`, and a pull request with `gh` otherwise. Every other tool goes by the URL of the PR, so it needs no setting. |
 
 The review request starts the review cycle for reviewers that react to a mention, such as the Claude GitHub app. Without
 one, the watcher still reports every review and comment from anyone other than you, and every change of the review decision.

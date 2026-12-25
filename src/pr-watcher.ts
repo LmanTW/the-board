@@ -51,7 +51,7 @@ export function checkState(item: Raw): CheckState {
   return "pass"
 }
 
-const clip = (body: string) => {
+export const clip = (body: string) => {
   const text = (body ?? "").trim()
   return text.length > 1200 ? `${text.slice(0, 1200)}… (cut)` : text
 }

@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process"
 import type { StateID } from "./states.js"
 
-export type PrRef = { host: string; owner: string; repo: string; number: number; url: string }
+/** `kind` says which host the pull request (GitHub) or merge request (GitLab) lives on. `owner` is the whole namespace, which on GitLab may have subgroups. */
+export type PrRef = { kind: "github" | "gitlab"; host: string; owner: string; repo: string; number: number; url: string }
 
 export type PrInfo = {
   url: string
@@ -25,9 +26,9 @@ export function parsePr(url: string): PrRef {
     .replace(/[?#].*$/, "")
     .replace(/\/+$/, "")
     .match(/^https?:\/\/([^/]+)\/([^/]+)\/([^/]+)\/pull\/(\d+)/)
-  if (!match) throw new Error(`not a GitHub pull request url: ${url}`)
+  if (!match) throw new Error(`not a GitHub pull request or GitLab merge request url: ${url}`)
   const [, host, owner, repo, number] = match
-  return { host, owner, repo, number: Number(number), url: `https://${host}/${owner}/${repo}/pull/${number}` }
+  return { kind: "github", host, owner, repo, number: Number(number), url: `https://${host}/${owner}/${repo}/pull/${number}` }
 }
 
 export function gh(args: string[], options: { cwd?: string; timeoutMs?: number } = {}): Promise<string> {

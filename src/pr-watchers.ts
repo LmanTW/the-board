@@ -1,6 +1,6 @@
 import { JsonStore, type Storage } from "./json-store.js"
-import { login, parsePr } from "./github.js"
-import { describeEvents, next, pollPr, type Poll, type Snapshot } from "./pr-watcher.js"
+import { login, parsePr, pollPr, type PrRef } from "./forge.js"
+import { describeEvents, next, type Poll, type Snapshot } from "./pr-watcher.js"
 import type { Entry } from "./store.js"
 import type { StateID } from "./states.js"
 
@@ -32,7 +32,8 @@ export type WatcherDeps = {
   /** Called when the board changed, so the UI refreshes. */
   notify: () => void
   poll?: (url: string) => Promise<Poll>
-  me?: () => Promise<string>
+  /** The account the agents write with on the host of this PR. */
+  me?: (ref: PrRef) => Promise<string>
   intervalMs?: number
   now?: () => number
 }
@@ -48,7 +49,7 @@ export class PrWatchers {
   /** When each PR is looked at next, and when something last happened to it: a quiet PR is polled less often. */
   private due = new Map<string, number>()
   private active = new Map<string, number>()
-  private me: string | undefined
+  private me = new Map<string, string>()
   private stopped = false
 
   constructor(private deps: WatcherDeps) {}
@@ -124,9 +125,11 @@ export class PrWatchers {
     }
     this.failures.delete(url)
     this.due.set(url, now + this.interval(url, now))
-    this.me ??= await (this.deps.me ?? login)().catch(() => "")
+    const ref = parsePr(url)
+    const account = `${ref.kind}:${ref.host}`
+    if (!this.me.has(account)) this.me.set(account, await (this.deps.me ?? login)(ref).catch(() => ""))
 
-    const result = next(known[url], poll, this.me)
+    const result = next(known[url], poll, this.me.get(account) ?? "")
     const ended = poll.snapshot.state !== "OPEN"
     if (ended) {
       const synced = await this.deps.sync(url, entry.sessionID!).catch(() => undefined)

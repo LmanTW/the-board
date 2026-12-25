@@ -198,7 +198,7 @@ function Board(props: { sessionID: string }) {
         {
           title: "Delete the task",
           value: "delete",
-          description: effects.length ? `also removes ${effects.join(" and ")}; the PRs stay open on GitHub` : "cannot be undone",
+          description: effects.length ? `also removes ${effects.join(" and ")}; the PRs stay open on their host` : "cannot be undone",
         },
       ],
     })

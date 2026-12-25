@@ -17,7 +17,7 @@ raw `gh` and shell, so what you see on the board is what is actually going on.
   task, its PRs and its status. Finished root tasks can be archived, and any task can be deleted from its menu
   (after a confirmation that lists what goes with it).
 - **Pull requests.** `pr_create`, `pr_comment`, `pr_conversations`, `pr_reply`, `pr_edit`, `pr_close`, `pr_view`,
-  and `pr_status` wrap `gh` and keep the board in sync. Raw `gh pr ...` calls are rejected.
+  and `pr_status` wrap `gh` and `glab` and keep the board in sync, on GitHub and on GitLab. Raw `gh pr ...` and `glab mr ...` calls are rejected.
 - **A watcher on every PR.** A PR is watched from the moment it is on the board until it is merged or closed. The
   board reports everything that happens to it to the agent that owns it: comments, reviews, review status changes, CI
   (once, when it settles), merge conflicts, new commits, and when it is merged or closed. When an agent opens a PR the
@@ -41,7 +41,8 @@ raw `gh` and shell, so what you see on the board is what is actually going on.
 
 - OpenCode 2.x.
 - Linux. The queue reads `/proc` to measure memory and to find a job's processes.
-- [`gh`](https://cli.github.com), authenticated (`gh auth status`). The PR tools only work with GitHub.
+- [`gh`](https://cli.github.com), authenticated (`gh auth status`), for GitHub pull requests.
+- [`glab`](https://gitlab.com/gitlab-org/cli), authenticated (`glab auth status`), for GitLab merge requests, on gitlab.com or a self-hosted GitLab. Install the one for the host you use.
 - [Bun](https://bun.sh) is only needed to run the tests.
 
 ## Install

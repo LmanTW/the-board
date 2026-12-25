@@ -1,4 +1,4 @@
-import { commentOnPr, closePr, conversations, createPr, describe, editPr, parsePr, replyToThread, viewPr } from "../github.js"
+import { commentOnPr, closePr, conversations, createPr, describe, editPr, replyToThread, viewPr } from "../forge.js"
 import { STATES, STATE_IDS, type StateID } from "../states.js"
 import { normalizeTaskId } from "../tasks.js"
 import { text, urlProperty, type Editor, type Services } from "./context.js"
@@ -15,9 +15,9 @@ export function registerPrTools(editor: Editor, { ctx, tasks, sessionInfo, optio
     name: "pr_create",
     options: { codemode: false },
     description: [
-      "Open a pull request with gh and put it on this project's board. Use this instead of `gh pr create`.",
+      "Open a pull request (a merge request on GitLab) with gh or glab, by the host of the git remote, and put it on this project's board. Use this instead of `gh pr create` and `glab mr create`.",
       "Push the branch first. Every PR belongs to a task: create the task with task_update first and pass its id.",
-      "The board reads the PR's title and state from GitHub itself and keeps them in sync by itself: you do not report them.",
+      "The board reads the PR's title and state from the host itself and keeps them in sync by itself: you do not report them.",
       "Give `note` a short description for the board (one or two sentences: what the PR does, or what you are waiting on); it stays empty otherwise.",
       asksForReview
         ? `The review cycle starts by itself: when the PR has no merge conflicts, this tool comments "${reviewRequest}". The PR is watched from then on: everything that happens to it (comments, reviews, review status, CI, conflicts, merged, closed) arrives as a new message, so you start no watcher.`
@@ -45,7 +45,7 @@ export function registerPrTools(editor: Editor, { ctx, tasks, sessionInfo, optio
       const taskId = normalizeTaskId(args.task)
       if (!(await tasks.get(taskId))) throw new Error(`unknown task "${taskId}": create it with task_update first, then call pr_create again.`)
       const session = await sessionInfo(context.sessionID)
-      const url = await createPr(args, session?.directory ?? ctx.location.directory)
+      const url = await createPr(args, session?.directory ?? ctx.location.directory, options.gitlabHosts)
       const opened = await syncPr(url, context.sessionID, { task: taskId, note: args.note })
       const { info, state } = opened
       const lines = [`Opened ${describe(info, state)}`, ""]
@@ -71,8 +71,8 @@ export function registerPrTools(editor: Editor, { ctx, tasks, sessionInfo, optio
     name: "pr_view",
     options: { codemode: false },
     description: [
-      "Read a pull request from GitHub: title, description, state, author, branches, labels, assignees, requested reviewers, latest reviews, size and dates.",
-      "Pass `files` to also list the changed files. Use this instead of `gh pr view`.",
+      "Read a pull request or merge request: title, description, state, author, branches, labels, assignees, requested reviewers, latest reviews, size and dates.",
+      "Pass `files` to also list the changed files. Use this instead of `gh pr view` and `glab mr view`.",
       "It only reads: to see CI results and the board state call pr_status, and for review threads and comments call pr_conversations.",
     ].join(" "),
     input: {
@@ -91,11 +91,11 @@ export function registerPrTools(editor: Editor, { ctx, tasks, sessionInfo, optio
     name: "pr_status",
     options: { codemode: false },
     description: [
-      "Read a pull request from GitHub and update its row on the board: CI results, review decision, merge conflicts and whether it is open.",
+      "Read a pull request or merge request and update its row on the board: CI results, review decision, merge conflicts and whether it is open.",
       "A merged or closed PR is removed from the board. Call it after you push to a PR and whenever you want to know where it stands.",
       "The title and the state come from the PR itself: you never write them. The short description (`note`) stays as it is unless you pass a new one.",
-      "Pass `state` only for what GitHub cannot tell: waiting_human when you need a human (see board_ask), blocked, working or verifying.",
-      "The next sync from GitHub replaces that state, except waiting_human, which stays until you set another.",
+      "Pass `state` only for what the host cannot tell: waiting_human when you need a human (see board_ask), blocked, working or verifying.",
+      "The next sync from the host replaces that state, except waiting_human, which stays until you set another.",
       "",
       "States:",
       stateHelp,
@@ -104,7 +104,7 @@ export function registerPrTools(editor: Editor, { ctx, tasks, sessionInfo, optio
       type: "object",
       properties: {
         url: urlProperty,
-        state: { enum: [...STATE_IDS], description: "Override the board state. Leave it out to take the state from GitHub." },
+        state: { enum: [...STATE_IDS], description: "Override the board state. Leave it out to take the state from the host." },
         note: {
           type: "string",
           description: "Short description shown on the board: one or two sentences saying what the PR does or what you are waiting on. Leave it out to keep the current one; send an empty string to clear it.",
@@ -125,7 +125,7 @@ export function registerPrTools(editor: Editor, { ctx, tasks, sessionInfo, optio
     name: "pr_comment",
     options: { codemode: false },
     description:
-      "Post a comment on a pull request with gh. Use this instead of `gh pr comment`. For a reply inside a review thread use pr_reply. To ask Claude for a review (or for another one after you pushed fixes), the comment must START with \"@claude review\", for example \"@claude review again: the queue comments are fixed\": Claude ignores a comment that begins with anything else.",
+      "Post a comment on a pull request or merge request. Use this instead of `gh pr comment` and `glab mr note`. For a reply inside a review thread use pr_reply. To ask Claude for a review (or for another one after you pushed fixes), the comment must START with \"@claude review\", for example \"@claude review again: the queue comments are fixed\": Claude ignores a comment that begins with anything else.",
     input: {
       type: "object",
       properties: { url: urlProperty, body: { type: "string", description: "Comment text. Markdown allowed." } },
@@ -146,7 +146,7 @@ export function registerPrTools(editor: Editor, { ctx, tasks, sessionInfo, optio
     name: "pr_edit",
     options: { codemode: false },
     description: [
-      "Change the title and/or the description (body) of a pull request with gh. Use this instead of `gh pr edit`.",
+      "Change the title and/or the description (body) of a pull request or merge request. Use this instead of `gh pr edit` and `glab mr update`.",
       "Pass `title`, `body` or both; what you leave out stays as it is. The description is overwritten as a whole, so pass the complete new text.",
       "The board shows the new title right away. Follow the naming convention of the repository.",
       "The description is not the board's short `note`: that one is set with pr_status.",
@@ -175,7 +175,7 @@ export function registerPrTools(editor: Editor, { ctx, tasks, sessionInfo, optio
   editor.add({
     name: "pr_close",
     options: { codemode: false },
-    description: "Close a pull request without merging it, with gh. Use this instead of `gh pr close`. A closed PR leaves the board. Pass `comment` to say why.",
+    description: "Close a pull request or merge request without merging it. Use this instead of `gh pr close` and `glab mr close`. A closed PR leaves the board. Pass `comment` to say why.",
     input: {
       type: "object",
       properties: {

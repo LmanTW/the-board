@@ -28,6 +28,8 @@ anything it imports. The TUI part (`src/tui.tsx`) reloads with the TUI.
 | `src/tools/`            | The tools agents call (`task_*`, `pr_*`, `board_ask`, `run_queued`, ...).             |
 | `src/queue.ts`          | The command queue: scheduling, memory limits, persistence, wake delivery.             |
 | `src/github.ts`         | `gh` helpers and the PR state rules.                                                |
+| `src/gitlab.ts`         | `glab` helpers: the same operations for GitLab merge requests.                      |
+| `src/forge.ts`          | One front for both hosts; a URL says which one it is.                               |
 | `src/pr-watcher*.ts`   | The PR watcher: what changed between two polls (`pr-watcher.ts`) and the loop (`pr-watchers.ts`). |
 | `src/tui.tsx`           | Terminal UI. `src/view/` and `src/web/` are the shared board view and the web host.   |
 | `src/rpc.ts`            | Typed contract between the server part and the UIs.                                   |

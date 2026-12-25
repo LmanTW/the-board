@@ -18,6 +18,8 @@ export type BoardOptions = Partial<QueueOptions> & {
   context?: boolean
   /** Serve the web board on the OpenCode server's port. Default true. */
   web?: boolean
+  /** Hosts that are GitLab although their name does not say so (a self-hosted one). A URL with /merge_requests/ needs no entry; this only decides where `pr_create` opens a request. */
+  gitlabHosts?: string[]
   /** Comment posted on a new PR to ask for a review; `false` posts none. Default asks @claude. */
   reviewRequest?: string | false
 }

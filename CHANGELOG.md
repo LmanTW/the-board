@@ -4,6 +4,10 @@
 
 First public release.
 
+- GitLab merge requests work like GitHub pull requests: the same PR tools, the same watcher (comments, discussions, reviews,
+  approvals, pipeline jobs, conflicts, new commits, merged, closed) and the same board, through `glab`. A `/merge_requests/`
+  URL is GitLab, so nothing needs setting; `pr_create` picks the host from the git remote, and `gitlabHosts` names a
+  self-hosted GitLab whose host name does not say so. Raw `glab mr` calls are rejected like raw `gh pr` calls.
 - The queue's memory limits are percentages of the machine's RAM (`minFreePercent`, `budgetPercent`), so the same settings
   fit a 4 GB and a 64 GB machine. `minFreeMb` and `budgetMb` still set a fixed size for a weight and win over the percentage.
 - `agent_dispatch` starts a new named agent with a task as its first prompt, which says who started it and how to report

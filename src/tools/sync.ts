@@ -1,4 +1,4 @@
-import { boardState, parsePr, prInfo } from "../github.js"
+import { boardState, parsePr, prInfo } from "../forge.js"
 import type { StateID } from "../states.js"
 import { normalizeTaskId } from "../tasks.js"
 import type { Services } from "./context.js"
