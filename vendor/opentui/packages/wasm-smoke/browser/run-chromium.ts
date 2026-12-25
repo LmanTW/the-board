@@ -65,6 +65,14 @@ const send = (method: string, params: object = {}) =>
 
 await send("Runtime.enable")
 await send("Page.enable")
+// MOBILE="390 844 3" emulates a phone before the page loads, as a real phone is one from the start: a page that decides
+// "touch screen or not" when it starts would otherwise see a desktop (the `mobile` script command applies it after the load).
+if (process.env.MOBILE) {
+  const [width, height, ratio = 3] = process.env.MOBILE.split(" ").map(Number)
+  await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: ratio, mobile: true, screenOrientation: { type: height >= width ? "portraitPrimary" : "landscapePrimary", angle: height >= width ? 0 : 90 } })
+  await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 })
+  await send("Emulation.setEmitTouchEventsForMouse", { enabled: false })
+}
 await send("Page.navigate", { url })
 
 // Optional script: a file of lines "type <text>" | "key <name>" | "wait <ms>" | "eval <js>" run after the page is ready.
@@ -144,6 +152,27 @@ if (scriptPath) {
       // viewport <width> <height> [device pixel ratio]
       const [width, height, ratio = 1] = argument.split(" ").map(Number)
       await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: ratio, mobile: false })
+    } else if (command === "mobile") {
+      // mobile <width> <height> [device pixel ratio]: a phone, with touch events and a visual viewport, not a small desktop window
+      const [width, height, ratio = 3] = argument.split(" ").map(Number)
+      await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: ratio, mobile: true, screenOrientation: { type: height >= width ? "portraitPrimary" : "landscapePrimary", angle: height >= width ? 0 : 90 } })
+      await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 })
+      await send("Emulation.setEmitTouchEventsForMouse", { enabled: false })
+    } else if (command === "tap") {
+      // tap <x> <y>: a finger down and up, which the browser turns into mouse events as on a phone
+      const [x, y] = argument.split(" ").map(Number)
+      await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] })
+      await Bun.sleep(40)
+      await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+    } else if (command === "swipe") {
+      // swipe <x1> <y1> <x2> <y2> [steps]: a finger dragged from one point to another
+      const [x1, y1, x2, y2, steps = 12] = argument.split(" ").map(Number)
+      await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: x1, y: y1 }] })
+      for (let i = 1; i <= steps; i++) {
+        await Bun.sleep(16)
+        await send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x1 + ((x2 - x1) * i) / steps, y: y1 + ((y2 - y1) * i) / steps }] })
+      }
+      await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
     } else if (command === "wait") await Bun.sleep(Number(argument))
     else if (command === "eval") console.log("eval:", JSON.stringify((await send("Runtime.evaluate", { expression: argument, awaitPromise: true })).result?.value))
   }

@@ -211,3 +211,15 @@ describe("board route on the server's own listener", () => {
     again.dispose()
   })
 })
+
+describe("boardPage on a phone", () => {
+  const page = boardPage("/api/board/")
+  test("sets the viewport to the device's width, so the text is not shrunk to fit a 980 px page", () => {
+    expect(page).toMatch(/<meta name="viewport" content="[^"]*width=device-width[^"]*initial-scale=1/)
+  })
+  test("keeps the page from zooming, bouncing or scrolling under the finger", () => {
+    expect(page).toContain("user-scalable=no")
+    expect(page).toContain("touch-action:none")
+    expect(page).toContain("overscroll-behavior:none")
+  })
+})

@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { RGBA } from "@opentui/core"
+import { useTerminalDimensions } from "@opentui/solid"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
 import { emptySnapshot, shareStructure, type Snapshot } from "../board.js"
 import { buildRoadmap } from "../roadmap.js"
@@ -23,6 +24,9 @@ const age = (at: number) => {
   const s = Math.max(0, Math.round((now() - at) / 1000))
   return s < 90 ? `${s}s` : s < 5400 ? `${Math.round(s / 60)}m` : `${Math.round(s / 3600)}h`
 }
+
+/** The short name of a tab for a narrow screen: the full label would not fit four times in a row. */
+const tabName = (item: { key: string; label: string }) => (item.label === "Questions" ? "Asks" : item.label === "Roadmap" ? "Plan" : item.label)
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
 
@@ -772,32 +776,41 @@ export function Board(props: { host: BoardHost }) {
           ? snapAgents().filter(isActive).length
           : snapTasks().filter((t) => !t.archived).length
 
-  const Tabs = () => (
-    <box flexDirection="row" gap={1} border={["bottom"]} borderStyle="single" borderColor={border} flexShrink={0}>
-      <For each={TABS}>
-        {(item) => {
-          const active = () => tab() === item.id
-          const alert = () => item.id === "questions" && pending().length > 0
-          return (
-            <box flexDirection="row" onMouseUp={() => setTab(item.id)}>
-              <text fg={active() ? theme.action : color("muted")}>
-                {"[  "}
-                {item.key} {item.label}
-              </text>
-              <Show when={badge(item.id) > 0}>
-                <text fg={alert() ? color("warning") : color("muted")}>{` (${badge(item.id)})`}</text>
-              </Show>
-              <text fg={active() ? theme.action : color("muted")}>{"  ]"}</text>
-            </box>
-          )
-        }}
-      </For>
-      <box flexGrow={1} />
-      <box flexDirection="row" paddingRight={1}>
-        <text fg={color("muted")}>tab switch · esc close</text>
+  // On a narrow screen (a phone) the tabs lose their brackets and the key hint, or they would wrap and tear apart.
+  const Tabs = () => {
+    const dimensions = useTerminalDimensions()
+    const narrow = () => dimensions().width < 70
+    return (
+      <box flexDirection="row" gap={1} border={["bottom"]} borderStyle="single" borderColor={border} flexShrink={0}>
+        <For each={TABS}>
+          {(item) => {
+            const active = () => tab() === item.id
+            const alert = () => item.id === "questions" && pending().length > 0
+            return (
+              <box flexDirection="row" flexShrink={0} onMouseUp={() => setTab(item.id)}>
+                <text fg={active() ? theme.action : color("muted")}>
+                  {narrow() ? "" : "[  "}
+                  {narrow() ? tabName(item) : `${item.key} ${item.label}`}
+                </text>
+                <Show when={badge(item.id) > 0}>
+                  <text fg={alert() ? color("warning") : color("muted")}>{`${narrow() ? "" : " "}(${badge(item.id)})`}</text>
+                </Show>
+                <Show when={!narrow()}>
+                  <text fg={active() ? theme.action : color("muted")}>{"  ]"}</text>
+                </Show>
+              </box>
+            )
+          }}
+        </For>
+        <box flexGrow={1} />
+        <Show when={!narrow()}>
+          <box flexDirection="row" paddingRight={1}>
+            <text fg={color("muted")}>tab switch · esc close</text>
+          </box>
+        </Show>
       </box>
-    </box>
-  )
+    )
+  }
 
   const Prs = () => (
     <box flexDirection="column" gap={1}>

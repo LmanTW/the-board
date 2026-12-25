@@ -2,6 +2,7 @@
 // The real board view (the-board/src/view/Board.tsx) in a browser tab: opentui.wasm draws, ghostty-web displays.
 import { init, Terminal } from "ghostty-web"
 import { fitTerminal } from "./fit.ts"
+import { fontSizeFor, isTouchDevice, keepKeyboardDown } from "./touch.ts"
 import { patchCellGlyphs } from "./cell-glyphs.ts"
 import { alignRenderer, keepCanvasSizeExact } from "./pixel-grid.ts"
 import { createGhosttyStreams } from "./ghostty-streams.ts"
@@ -29,8 +30,14 @@ try {
     if (loaded) fontFamily = `"${family}", monospace`
     else step("font")
   }
-  const terminal = new Terminal({ cols: 90, rows: 32, fontSize: 13, fontFamily, theme: { background: "#0a0a0a", foreground: "#eeeeee" } })
+  // On a phone the text is larger (a finger and arm's length), and the on-screen keyboard never opens by itself.
+  const touchScreen = isTouchDevice()
+  const fontSize = fontSizeFor(touchScreen)
+  const terminal = new Terminal({ cols: 90, rows: 32, fontSize, fontFamily, theme: { background: "#0a0a0a", foreground: "#eeeeee" } })
   terminal.open(document.getElementById("terminal")!)
+  // ghostty-web focuses its hidden text field on every touch, which raises the keyboard. inputmode="none" keeps the field
+  // focused, so a hardware keyboard still types, and keeps the on-screen one down.
+  if (touchScreen) keepKeyboardDown(document.getElementById("terminal")!)
   // Fill the window with whole cells and keep doing so as it resizes. ghostty-web's FitAddon reserves room for a
   // scrollbar this page never shows, which left a strip beside the grid; see browser/fit.ts.
   const fit = fitTerminal(terminal as any, document.getElementById("terminal")!)
@@ -45,7 +52,7 @@ try {
   const pixelGrid = alignRenderer((terminal as any).renderer, {
     onChange: () => fit.apply(),
     exactWidth: {
-      fontSize: 13,
+      fontSize,
       advance: (size) => {
         measuring.font = `${size}px ${fontFamily}`
         return measuring.measureText("M").width

@@ -40,6 +40,7 @@ raw `gh` and shell, so what you see on the board is what is actually going on.
 ## Requirements
 
 - OpenCode 2.x.
+- A phone or tablet works for the web board (touch to tap and scroll, no on-screen keyboard); free-text answers need a keyboard.
 - Linux. The queue reads `/proc` to measure memory and to find a job's processes, and uses cgroup v2 for a memory limit the kernel enforces (without it, the queue only polls).
 - [`gh`](https://cli.github.com), authenticated (`gh auth status`), for GitHub pull requests.
 - [`glab`](https://gitlab.com/gitlab-org/cli), authenticated (`glab auth status`), for GitLab merge requests, on gitlab.com or a self-hosted GitLab. Install the one for the host you use.

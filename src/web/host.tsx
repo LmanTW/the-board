@@ -169,15 +169,17 @@ export function createWebHost(options: WebHostOptions) {
             render: () => {
               const dimensions = useTerminalDimensions()
               const height = () => Math.min(input.options.length, Math.max(3, Math.floor(dimensions().height / 2) - 6))
+              // A phone has about 35 columns: the dialog's side padding and the option indent leave room for four words.
+              const narrow = () => dimensions().width < 70
               let list: { scrollChildIntoView?(id: string): void } | undefined
               createEffect(() => {
                 const position = cursor()
                 queueMicrotask(() => list?.scrollChildIntoView?.(`select-option-${position}`))
               })
               return (
-                <box flexDirection="column" paddingLeft={3} paddingRight={3} paddingBottom={1}>
-                  <box flexDirection="row" justifyContent="space-between" paddingLeft={1} paddingRight={1}>
-                    <text attributes={TextAttributes.BOLD} fg={theme.text.base}>
+                <box flexDirection="column" paddingLeft={narrow() ? 1 : 3} paddingRight={narrow() ? 1 : 3} paddingBottom={1}>
+                  <box flexDirection="row" justifyContent="space-between" gap={2} paddingLeft={1} paddingRight={1}>
+                    <text attributes={TextAttributes.BOLD} fg={theme.text.base} flexShrink={1}>
                       {input.title}
                     </text>
                     <text fg={theme.text.muted} flexShrink={0} onMouseUp={() => finish(undefined)}>
@@ -208,8 +210,8 @@ export function createWebHost(options: WebHostOptions) {
                             <box
                               flexDirection="row"
                               gap={1}
-                              paddingLeft={option.current ? 1 : 3}
-                              paddingRight={3}
+                              paddingLeft={option.current ? 1 : narrow() ? 1 : 3}
+                              paddingRight={narrow() ? 1 : 3}
                               backgroundColor={active() ? theme.focused.background : transparent}
                             >
                               <Show when={option.current}>
@@ -217,7 +219,7 @@ export function createWebHost(options: WebHostOptions) {
                                   ●
                                 </text>
                               </Show>
-                              <text flexGrow={1} fg={fg()} overflow="hidden" wrapMode="none">
+                              <text flexGrow={1} fg={fg()} overflow="hidden" wrapMode={narrow() ? "word" : "none"}>
                                 {option.title}
                                 <Show when={option.description}>
                                   <span style={{ fg: active() ? theme.focused.text : theme.text.muted }}>{" " + option.description}</span>

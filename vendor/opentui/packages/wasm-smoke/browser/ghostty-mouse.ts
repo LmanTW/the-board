@@ -3,6 +3,7 @@
 // (mode 1006) reports, the way a desktop terminal does, whenever the application has turned mouse tracking on.
 // Hold Shift to select text instead, as in other terminals.
 
+import { createTouchTracker } from "./touch.ts"
 import { createWheelAccumulator, wheelLines } from "./wheel.ts"
 
 interface TerminalLike {
@@ -101,6 +102,38 @@ export function forwardMouse(terminal: TerminalLike, send: (report: string) => v
   }
   terminal.attachCustomWheelEventHandler?.(wheel)
 
+  // A finger: a drag scrolls and a short touch clicks. ghostty-web cancels the mouse events a touch would make, so they are made here.
+  const touch = createTouchTracker()
+  const at = (point: { clientX: number; clientY: number }, clamp = false) => cellAt(point as MouseEvent, clamp)
+  const touchStart = (event: TouchEvent) => {
+    if (!terminal.hasMouseTracking() || event.touches.length !== 1) return touch.cancel()
+    touch.begin(event.touches[0].clientX, event.touches[0].clientY)
+  }
+  const touchMove = (event: TouchEvent) => {
+    if (!touch.active) return
+    const point = event.touches[0]
+    const steps = touch.move(point.clientX, point.clientY, terminal.renderer?.getMetrics().height ?? 0)
+    if (touch.scrolling) event.preventDefault()
+    const cell = at(point, true)
+    if (!cell) return
+    for (let step = 0; step < Math.abs(steps); step++) report(steps < 0 ? 64 : 65, cell)
+  }
+  const touchEnd = (event: TouchEvent) => {
+    const tap = touch.end()
+    if (!tap) return
+    const cell = at({ clientX: tap.x, clientY: tap.y })
+    if (!cell) return
+    // Move first, so what is under the finger is selected as it is under a mouse, then press and release.
+    report(32 | 3, cell)
+    report(0, cell)
+    report(0, cell, true)
+    event.preventDefault()
+  }
+  host.addEventListener("touchstart", touchStart, { capture: true, passive: true })
+  host.addEventListener("touchmove", touchMove, { capture: true, passive: false })
+  host.addEventListener("touchend", touchEnd, { capture: true })
+  host.addEventListener("touchcancel", () => touch.cancel(), { capture: true })
+
   // Capture phase on the container runs before ghostty-web's own handlers on the elements inside it.
   host.addEventListener("mousedown", down, { capture: true })
   document.addEventListener("mouseup", up, { capture: true })
@@ -109,6 +142,9 @@ export function forwardMouse(terminal: TerminalLike, send: (report: string) => v
     host.removeEventListener("mousedown", down, { capture: true })
     document.removeEventListener("mouseup", up, { capture: true })
     host.removeEventListener("mousemove", move, { capture: true })
+    host.removeEventListener("touchstart", touchStart, { capture: true })
+    host.removeEventListener("touchmove", touchMove, { capture: true })
+    host.removeEventListener("touchend", touchEnd, { capture: true })
     terminal.attachCustomWheelEventHandler?.(() => false)
   }
 }
