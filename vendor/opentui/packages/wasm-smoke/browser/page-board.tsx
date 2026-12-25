@@ -133,6 +133,29 @@ try {
     // On OpenCode's own port its web app is on this origin, so a session opens there, in a new tab. The page server
     // on a port of its own has no app beside it.
     sessionUrl: base ? (sessionID: string) => sessionUrl(location.origin, sessionID) : undefined,
+    // The terminal keeps a hidden text field focused, and any other element that takes focus makes the page hang, so the
+    // text goes through that field and its old value is put back. The async clipboard API (https or localhost only) is the fallback.
+    copy: (text) => {
+      ;((globalThis as any).__copied ??= []).push(text)
+      const field = document.activeElement
+      if (field instanceof HTMLTextAreaElement) {
+        const { value, selectionStart, selectionEnd } = field
+        field.value = text
+        field.select()
+        let copied = false
+        try {
+          copied = document.execCommand("copy")
+        } catch {}
+        field.value = value
+        field.setSelectionRange(selectionStart, selectionEnd)
+        if (copied) return true
+      }
+      if (navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(text).catch(() => {})
+        return true
+      }
+      return false
+    },
     // Open links in a new tab, as a link on a web page would.
     openUrl: (url) => {
       ;((globalThis as any).__opened ??= []).push(url)

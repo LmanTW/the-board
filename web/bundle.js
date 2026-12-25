@@ -68512,6 +68512,9 @@ function Board(props) {
         title: "Go to the session",
         value: "session",
         disabled: !task.sessionID
+      }, {
+        title: "Copy the title",
+        value: "copy"
       }, ...archivable ? [{
         title: "Archive the task",
         value: "archive"
@@ -68524,7 +68527,10 @@ function Board(props) {
       }))]
     });
     if (choice === "session") openSession(task.sessionID, "This task");
-    else if (choice === "delete") await deleteTask(task);
+    else if (choice === "copy") {
+      if (host.navigation.copy(task.title)) host.toast(`Copied "${task.title}".`, "success");
+      else host.toast("Could not copy to the clipboard.", "warning");
+    } else if (choice === "delete") await deleteTask(task);
     else if (choice === "archive") {
       try {
         await api.archive({
@@ -69223,10 +69229,23 @@ function Board(props) {
     const list = agents();
     if (list.length === 0) return;
     const next = (agentIndex() + delta + list.length) % list.length;
+    setHoverItem(void 0);
     setSelectedAgent(list[next].sessionID);
     queueMicrotask(() => mainScroll?.scrollChildIntoView?.(`agent-row-${next}`));
   };
   const openAgent = (agent) => openSession(agent.sessionID, agent.name, "");
+  const [hoverItem, setHoverItem] = createSignal();
+  const stop = (event) => event.stopPropagation();
+  const openAgentPr = (url, sessionID) => {
+    const entry = snapshot().entries.find((e3) => e3.url === url);
+    if (entry) return void pick(entry);
+    openSession(sessionID, "This PR");
+  };
+  const openAgentTask = (id, sessionID) => {
+    const task = snapshot().tasks.find((t2) => t2.id === id);
+    if (task) return void pickTask(task);
+    openSession(sessionID, "This task");
+  };
   const onAgents = () => tab() === "agents" && !busy() && agents().length > 0;
   const Agents = () => (() => {
     var _el$34 = createElement("box");
@@ -69263,7 +69282,10 @@ function Board(props) {
           setProp(_el$38, "flexDirection", "column");
           setProp(_el$38, "paddingLeft", 1);
           setProp(_el$38, "paddingRight", 1);
-          setProp(_el$38, "onMouseMove", () => setSelectedAgent(agent.sessionID));
+          setProp(_el$38, "onMouseMove", () => {
+            setHoverItem(void 0);
+            setSelectedAgent(agent.sessionID);
+          });
           setProp(_el$38, "onMouseUp", () => openAgent(agent));
           insert(_el$38, createComponent2(Show, {
             get when() {
@@ -69294,11 +69316,23 @@ function Board(props) {
                 },
                 children: (item) => {
                   const label = () => snapshot().states.find((s) => s.id === item.state);
+                  const key = `pr:${item.url}`;
+                  const hot = () => hoverItem() === key;
                   return (() => {
                     var _el$43 = createElement("box"), _el$44 = createElement("text"), _el$45 = createElement("text");
                     insertNode(_el$43, _el$44);
                     insertNode(_el$43, _el$45);
                     setProp(_el$43, "flexDirection", "row");
+                    setProp(_el$43, "onMouseMove", (event) => {
+                      stop(event);
+                      setSelectedAgent(agent.sessionID);
+                      setHoverItem(key);
+                    });
+                    setProp(_el$43, "onMouseOut", () => hoverItem() === key && setHoverItem(void 0));
+                    setProp(_el$43, "onMouseUp", (event) => {
+                      stop(event);
+                      openAgentPr(item.url, agent.sessionID);
+                    });
                     setProp(_el$44, "flexShrink", 1);
                     setProp(_el$44, "wrapMode", "none");
                     insert(_el$44, (() => {
@@ -69309,13 +69343,15 @@ function Board(props) {
                     setProp(_el$45, "flexShrink", 0);
                     insert(_el$45, () => ` (${label()?.label ?? item.state})`);
                     effect((_p$) => {
-                      var _v$10 = selected() ? theme.selected.text : base, _v$11 = ramp(label()?.urgency ?? 1);
-                      _v$10 !== _p$.e && (_p$.e = setProp(_el$44, "fg", _v$10, _p$.e));
-                      _v$11 !== _p$.t && (_p$.t = setProp(_el$45, "fg", _v$11, _p$.t));
+                      var _v$1 = hot() ? theme.selected.background : void 0, _v$10 = hot() ? theme.selected.text : base, _v$11 = ramp(label()?.urgency ?? 1);
+                      _v$1 !== _p$.e && (_p$.e = setProp(_el$43, "backgroundColor", _v$1, _p$.e));
+                      _v$10 !== _p$.t && (_p$.t = setProp(_el$44, "fg", _v$10, _p$.t));
+                      _v$11 !== _p$.a && (_p$.a = setProp(_el$45, "fg", _v$11, _p$.a));
                       return _p$;
                     }, {
                       e: void 0,
-                      t: void 0
+                      t: void 0,
+                      a: void 0
                     });
                     return _el$43;
                   })();
@@ -69343,24 +69379,38 @@ function Board(props) {
                 },
                 children: (item) => {
                   const status2 = () => TASK_STATUSES.find((s) => s.id === item.status);
+                  const key = `task:${item.id}`;
+                  const hot = () => hoverItem() === key;
                   return (() => {
                     var _el$46 = createElement("box"), _el$47 = createElement("text"), _el$48 = createElement("text");
                     insertNode(_el$46, _el$47);
                     insertNode(_el$46, _el$48);
                     setProp(_el$46, "flexDirection", "row");
+                    setProp(_el$46, "onMouseMove", (event) => {
+                      stop(event);
+                      setSelectedAgent(agent.sessionID);
+                      setHoverItem(key);
+                    });
+                    setProp(_el$46, "onMouseOut", () => hoverItem() === key && setHoverItem(void 0));
+                    setProp(_el$46, "onMouseUp", (event) => {
+                      stop(event);
+                      openAgentTask(item.id, agent.sessionID);
+                    });
                     setProp(_el$47, "flexShrink", 1);
                     setProp(_el$47, "wrapMode", "none");
                     insert(_el$47, () => clip(item.title, 70));
                     setProp(_el$48, "flexShrink", 0);
                     insert(_el$48, () => ` (${status2()?.label ?? item.status})`);
                     effect((_p$) => {
-                      var _v$12 = selected() ? theme.selected.text : base, _v$13 = ramp(status2()?.urgency ?? 1);
-                      _v$12 !== _p$.e && (_p$.e = setProp(_el$47, "fg", _v$12, _p$.e));
-                      _v$13 !== _p$.t && (_p$.t = setProp(_el$48, "fg", _v$13, _p$.t));
+                      var _v$12 = hot() ? theme.selected.background : void 0, _v$13 = hot() ? theme.selected.text : base, _v$14 = ramp(status2()?.urgency ?? 1);
+                      _v$12 !== _p$.e && (_p$.e = setProp(_el$46, "backgroundColor", _v$12, _p$.e));
+                      _v$13 !== _p$.t && (_p$.t = setProp(_el$47, "fg", _v$13, _p$.t));
+                      _v$14 !== _p$.a && (_p$.a = setProp(_el$48, "fg", _v$14, _p$.a));
                       return _p$;
                     }, {
                       e: void 0,
-                      t: void 0
+                      t: void 0,
+                      a: void 0
                     });
                     return _el$46;
                   })();
@@ -69371,17 +69421,15 @@ function Board(props) {
             }
           }), null);
           effect((_p$) => {
-            var _v$8 = `agent-row-${index()}`, _v$9 = isActive(agent) ? color("success") : selected() ? color("warning") : border, _v$0 = ` ${agent.name} \xB7 ${seen()} `, _v$1 = selected() ? theme.selected.background : void 0;
+            var _v$8 = `agent-row-${index()}`, _v$9 = selected() ? color("warning") : isActive(agent) ? color("success") : border, _v$0 = ` ${agent.name} \xB7 ${seen()} `;
             _v$8 !== _p$.e && (_p$.e = setProp(_el$38, "id", _v$8, _p$.e));
             _v$9 !== _p$.t && (_p$.t = setProp(_el$38, "borderColor", _v$9, _p$.t));
             _v$0 !== _p$.a && (_p$.a = setProp(_el$38, "title", _v$0, _p$.a));
-            _v$1 !== _p$.o && (_p$.o = setProp(_el$38, "backgroundColor", _v$1, _p$.o));
             return _p$;
           }, {
             e: void 0,
             t: void 0,
-            a: void 0,
-            o: void 0
+            a: void 0
           });
           return _el$38;
         })();
@@ -69430,9 +69478,9 @@ function Board(props) {
           }), _el$59);
           insertNode(_el$59, createTextNode(`  ]`));
           effect((_p$) => {
-            var _v$14 = active() ? theme.action : color("muted"), _v$15 = active() ? theme.action : color("muted");
-            _v$14 !== _p$.e && (_p$.e = setProp(_el$55, "fg", _v$14, _p$.e));
-            _v$15 !== _p$.t && (_p$.t = setProp(_el$59, "fg", _v$15, _p$.t));
+            var _v$15 = active() ? theme.action : color("muted"), _v$16 = active() ? theme.action : color("muted");
+            _v$15 !== _p$.e && (_p$.e = setProp(_el$55, "fg", _v$15, _p$.e));
+            _v$16 !== _p$.t && (_p$.t = setProp(_el$59, "fg", _v$16, _p$.t));
             return _p$;
           }, {
             e: void 0,
@@ -69538,11 +69586,11 @@ function Board(props) {
                 }
               }), null);
               effect((_p$) => {
-                var _v$18 = `pr-row-${prList().findIndex((item) => item.url === entry.url)}`, _v$19 = selected() ? theme.selected.background : void 0, _v$20 = fg2(), _v$21 = selected() ? theme.selected.text : color("muted");
-                _v$18 !== _p$.e && (_p$.e = setProp(_el$66, "id", _v$18, _p$.e));
-                _v$19 !== _p$.t && (_p$.t = setProp(_el$68, "backgroundColor", _v$19, _p$.t));
-                _v$20 !== _p$.a && (_p$.a = setProp(_el$69, "fg", _v$20, _p$.a));
-                _v$21 !== _p$.o && (_p$.o = setProp(_el$70, "fg", _v$21, _p$.o));
+                var _v$19 = `pr-row-${prList().findIndex((item) => item.url === entry.url)}`, _v$20 = selected() ? theme.selected.background : void 0, _v$21 = fg2(), _v$22 = selected() ? theme.selected.text : color("muted");
+                _v$19 !== _p$.e && (_p$.e = setProp(_el$66, "id", _v$19, _p$.e));
+                _v$20 !== _p$.t && (_p$.t = setProp(_el$68, "backgroundColor", _v$20, _p$.t));
+                _v$21 !== _p$.a && (_p$.a = setProp(_el$69, "fg", _v$21, _p$.a));
+                _v$22 !== _p$.o && (_p$.o = setProp(_el$70, "fg", _v$22, _p$.o));
                 return _p$;
               }, {
                 e: void 0,
@@ -69555,9 +69603,9 @@ function Board(props) {
           }
         }));
         effect((_p$) => {
-          var _v$16 = ramp(group.state.urgency), _v$17 = ` ${group.state.label} (${group.entries.length}) `;
-          _v$16 !== _p$.e && (_p$.e = setProp(_el$65, "borderColor", _v$16, _p$.e));
-          _v$17 !== _p$.t && (_p$.t = setProp(_el$65, "title", _v$17, _p$.t));
+          var _v$17 = ramp(group.state.urgency), _v$18 = ` ${group.state.label} (${group.entries.length}) `;
+          _v$17 !== _p$.e && (_p$.e = setProp(_el$65, "borderColor", _v$17, _p$.e));
+          _v$18 !== _p$.t && (_p$.t = setProp(_el$65, "title", _v$18, _p$.t));
           return _p$;
         }, {
           e: void 0,
@@ -69658,11 +69706,11 @@ function Board(props) {
           setProp(_el$82, "flexShrink", 0);
           insert(_el$82, statusText);
           effect((_p$) => {
-            var _v$22 = row.depth === 0 && roadmapRows().indexOf(row) > 0 && !firstArchived() ? 1 : 0, _v$23 = selected() ? theme.selected.background : void 0, _v$24 = fg2(), _v$25 = row.archived ? treeGray : ramp(status2()?.urgency ?? 1);
-            _v$22 !== _p$.e && (_p$.e = setProp(_el$78, "marginTop", _v$22, _p$.e));
-            _v$23 !== _p$.t && (_p$.t = setProp(_el$78, "backgroundColor", _v$23, _p$.t));
-            _v$24 !== _p$.a && (_p$.a = setProp(_el$81, "fg", _v$24, _p$.a));
-            _v$25 !== _p$.o && (_p$.o = setProp(_el$82, "fg", _v$25, _p$.o));
+            var _v$23 = row.depth === 0 && roadmapRows().indexOf(row) > 0 && !firstArchived() ? 1 : 0, _v$24 = selected() ? theme.selected.background : void 0, _v$25 = fg2(), _v$26 = row.archived ? treeGray : ramp(status2()?.urgency ?? 1);
+            _v$23 !== _p$.e && (_p$.e = setProp(_el$78, "marginTop", _v$23, _p$.e));
+            _v$24 !== _p$.t && (_p$.t = setProp(_el$78, "backgroundColor", _v$24, _p$.t));
+            _v$25 !== _p$.a && (_p$.a = setProp(_el$81, "fg", _v$25, _p$.a));
+            _v$26 !== _p$.o && (_p$.o = setProp(_el$82, "fg", _v$26, _p$.o));
             return _p$;
           }, {
             e: void 0,
@@ -69713,10 +69761,10 @@ function Board(props) {
         setProp(_el$87, "onMouseUp", () => void answerQuestion(q2.id));
         insert(_el$88, () => q2.context.trim() || "No description.");
         effect((_p$) => {
-          var _v$26 = index() === selectedIndex() ? color("warning") : color("muted"), _v$27 = ` ${clip(q2.question, 70)} \xB7 ${age(q2.askedAt)} ago `, _v$28 = color("muted");
-          _v$26 !== _p$.e && (_p$.e = setProp(_el$87, "borderColor", _v$26, _p$.e));
-          _v$27 !== _p$.t && (_p$.t = setProp(_el$87, "title", _v$27, _p$.t));
-          _v$28 !== _p$.a && (_p$.a = setProp(_el$88, "fg", _v$28, _p$.a));
+          var _v$27 = index() === selectedIndex() ? color("warning") : color("muted"), _v$28 = ` ${clip(q2.question, 70)} \xB7 ${age(q2.askedAt)} ago `, _v$29 = color("muted");
+          _v$27 !== _p$.e && (_p$.e = setProp(_el$87, "borderColor", _v$27, _p$.e));
+          _v$28 !== _p$.t && (_p$.t = setProp(_el$87, "title", _v$28, _p$.t));
+          _v$29 !== _p$.a && (_p$.a = setProp(_el$88, "fg", _v$29, _p$.a));
           return _p$;
         }, {
           e: void 0,
@@ -69797,10 +69845,10 @@ function Board(props) {
             setProp(_el$98, "flexShrink", 0);
             insert(_el$98, () => age(r2.finishedAt), _el$99);
             effect((_p$) => {
-              var _v$32 = hover(r2.id), _v$33 = failed ? color("danger") : color("success"), _v$34 = color("muted");
-              _v$32 !== _p$.e && (_p$.e = setProp(_el$94, "backgroundColor", _v$32, _p$.e));
-              _v$33 !== _p$.t && (_p$.t = setProp(_el$95, "fg", _v$33, _p$.t));
-              _v$34 !== _p$.a && (_p$.a = setProp(_el$98, "fg", _v$34, _p$.a));
+              var _v$33 = hover(r2.id), _v$34 = failed ? color("danger") : color("success"), _v$35 = color("muted");
+              _v$33 !== _p$.e && (_p$.e = setProp(_el$94, "backgroundColor", _v$33, _p$.e));
+              _v$34 !== _p$.t && (_p$.t = setProp(_el$95, "fg", _v$34, _p$.t));
+              _v$35 !== _p$.a && (_p$.a = setProp(_el$98, "fg", _v$35, _p$.a));
               return _p$;
             }, {
               e: void 0,
@@ -69839,10 +69887,10 @@ function Board(props) {
           setProp(_el$104, "flexShrink", 0);
           insert(_el$104, () => age(job.startedAt ?? job.queuedAt));
           effect((_p$) => {
-            var _v$35 = hover(job.id), _v$36 = color("muted"), _v$37 = color("muted");
-            _v$35 !== _p$.e && (_p$.e = setProp(_el$100, "backgroundColor", _v$35, _p$.e));
-            _v$36 !== _p$.t && (_p$.t = setProp(_el$101, "fg", _v$36, _p$.t));
-            _v$37 !== _p$.a && (_p$.a = setProp(_el$104, "fg", _v$37, _p$.a));
+            var _v$36 = hover(job.id), _v$37 = color("muted"), _v$38 = color("muted");
+            _v$36 !== _p$.e && (_p$.e = setProp(_el$100, "backgroundColor", _v$36, _p$.e));
+            _v$37 !== _p$.t && (_p$.t = setProp(_el$101, "fg", _v$37, _p$.t));
+            _v$38 !== _p$.a && (_p$.a = setProp(_el$104, "fg", _v$38, _p$.a));
             return _p$;
           }, {
             e: void 0,
@@ -69853,10 +69901,10 @@ function Board(props) {
         })()
       }), null);
       effect((_p$) => {
-        var _v$29 = q2().jobs.length ? color("success") : border, _v$30 = ` Queue \xB7 ${running()} running \xB7 ${q2().jobs.length - running()} waiting `, _v$31 = ` CPU ${q2().cpuPercent}% \xB7 RAM ${q2().memPercent}% `;
-        _v$29 !== _p$.e && (_p$.e = setProp(_el$89, "borderColor", _v$29, _p$.e));
-        _v$30 !== _p$.t && (_p$.t = setProp(_el$89, "title", _v$30, _p$.t));
-        _v$31 !== _p$.a && (_p$.a = setProp(_el$89, "bottomTitle", _v$31, _p$.a));
+        var _v$30 = q2().jobs.length ? color("success") : border, _v$31 = ` Queue \xB7 ${running()} running \xB7 ${q2().jobs.length - running()} waiting `, _v$32 = ` CPU ${q2().cpuPercent}% \xB7 RAM ${q2().memPercent}% `;
+        _v$30 !== _p$.e && (_p$.e = setProp(_el$89, "borderColor", _v$30, _p$.e));
+        _v$31 !== _p$.t && (_p$.t = setProp(_el$89, "title", _v$31, _p$.t));
+        _v$32 !== _p$.a && (_p$.a = setProp(_el$89, "bottomTitle", _v$32, _p$.a));
         return _p$;
       }, {
         e: void 0,
@@ -70620,6 +70668,36 @@ var init_page_board = __esm({
         // On OpenCode's own port its web app is on this origin, so a session opens there, in a new tab. The page server
         // on a port of its own has no app beside it.
         sessionUrl: base ? (sessionID) => sessionUrl(location.origin, sessionID) : void 0,
+        // The terminal keeps a hidden text field focused, and any other element that takes focus makes the page hang, so the
+        // text goes through that field and its old value is put back. The async clipboard API (https or localhost only) is the fallback.
+        copy: (text) => {
+          ;
+          (globalThis.__copied ??= []).push(text);
+          const field = document.activeElement;
+          if (field instanceof HTMLTextAreaElement) {
+            const {
+              value,
+              selectionStart,
+              selectionEnd
+            } = field;
+            field.value = text;
+            field.select();
+            let copied = false;
+            try {
+              copied = document.execCommand("copy");
+            } catch {
+            }
+            field.value = value;
+            field.setSelectionRange(selectionStart, selectionEnd);
+            if (copied) return true;
+          }
+          if (navigator.clipboard?.writeText) {
+            void navigator.clipboard.writeText(text).catch(() => {
+            });
+            return true;
+          }
+          return false;
+        },
         // Open links in a new tab, as a link on a web page would.
         openUrl: (url) => {
           ;

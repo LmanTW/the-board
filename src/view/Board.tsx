@@ -154,6 +154,7 @@ export function Board(props: { host: BoardHost }) {
       title: task.title,
       options: [
         { title: "Go to the session", value: "session", disabled: !task.sessionID },
+        { title: "Copy the title", value: "copy" },
         ...(archivable ? [{ title: "Archive the task", value: "archive" }] : []),
         { title: "Delete the task", value: "delete" },
         ...prs.map((e, index) => ({
@@ -163,7 +164,10 @@ export function Board(props: { host: BoardHost }) {
       ],
     })
     if (choice === "session") openSession(task.sessionID, "This task")
-    else if (choice === "delete") await deleteTask(task)
+    else if (choice === "copy") {
+      if (host.navigation.copy(task.title)) host.toast(`Copied "${task.title}".`, "success")
+      else host.toast("Could not copy to the clipboard.", "warning")
+    } else if (choice === "delete") await deleteTask(task)
     else if (choice === "archive") {
       try {
         await api.archive({ id: task.id })
@@ -625,10 +629,25 @@ export function Board(props: { host: BoardHost }) {
     const list = agents()
     if (list.length === 0) return
     const next = (agentIndex() + delta + list.length) % list.length
+    setHoverItem(undefined)
     setSelectedAgent(list[next].sessionID)
     queueMicrotask(() => (mainScroll as any)?.scrollChildIntoView?.(`agent-row-${next}`))
   }
   const openAgent = (agent: { sessionID: string; name: string }) => openSession(agent.sessionID, agent.name, "")
+  // The row under the pointer inside an agent's PRs or Tasks box. Each row is hovered and clicked on its own, so the
+  // agent's outline only lights up while the pointer is on the agent box itself.
+  const [hoverItem, setHoverItem] = createSignal<string | undefined>()
+  const stop = (event: { stopPropagation(): void }) => event.stopPropagation()
+  const openAgentPr = (url: string, sessionID: string) => {
+    const entry = snapshot().entries.find((e) => e.url === url)
+    if (entry) return void pick(entry)
+    openSession(sessionID, "This PR")
+  }
+  const openAgentTask = (id: string, sessionID: string) => {
+    const task = snapshot().tasks.find((t) => t.id === id)
+    if (task) return void pickTask(task)
+    openSession(sessionID, "This task")
+  }
   const onAgents = () => tab() === "agents" && !busy() && agents().length > 0
 
   const Agents = () => (
@@ -647,13 +666,15 @@ export function Board(props: { host: BoardHost }) {
               id={`agent-row-${index()}`}
               border
               borderStyle="rounded"
-              borderColor={isActive(agent) ? color("success") : selected() ? color("warning") : border}
+              borderColor={selected() ? color("warning") : isActive(agent) ? color("success") : border}
               title={` ${agent.name} · ${seen()} `}
               flexDirection="column"
               paddingLeft={1}
               paddingRight={1}
-              backgroundColor={selected() ? theme.selected.background : undefined}
-              onMouseMove={() => setSelectedAgent(agent.sessionID)}
+              onMouseMove={() => {
+                setHoverItem(undefined)
+                setSelectedAgent(agent.sessionID)
+              }}
               onMouseUp={() => openAgent(agent)}
             >
               <Show when={agent.tasks.length === 0 && agent.prs.length === 0}>
@@ -664,9 +685,24 @@ export function Board(props: { host: BoardHost }) {
                   <For each={agent.prs}>
                     {(item) => {
                       const label = () => snapshot().states.find((s) => s.id === item.state)
+                      const key = `pr:${item.url}`
+                      const hot = () => hoverItem() === key
                       return (
-                        <box flexDirection="row">
-                          <text flexShrink={1} wrapMode="none" fg={selected() ? theme.selected.text : base}>
+                        <box
+                          flexDirection="row"
+                          backgroundColor={hot() ? theme.selected.background : undefined}
+                          onMouseMove={(event: { stopPropagation(): void }) => {
+                            stop(event)
+                            setSelectedAgent(agent.sessionID)
+                            setHoverItem(key)
+                          }}
+                          onMouseOut={() => hoverItem() === key && setHoverItem(undefined)}
+                          onMouseUp={(event: { stopPropagation(): void }) => {
+                            stop(event)
+                            openAgentPr(item.url, agent.sessionID)
+                          }}
+                        >
+                          <text flexShrink={1} wrapMode="none" fg={hot() ? theme.selected.text : base}>
                             {item.pr ? `#${item.pr} ` : ""}
                             {clip(item.title, 70)}
                           </text>
@@ -684,9 +720,24 @@ export function Board(props: { host: BoardHost }) {
                   <For each={agent.tasks}>
                     {(item) => {
                       const status = () => TASK_STATUSES.find((s) => s.id === item.status)
+                      const key = `task:${item.id}`
+                      const hot = () => hoverItem() === key
                       return (
-                        <box flexDirection="row">
-                          <text flexShrink={1} wrapMode="none" fg={selected() ? theme.selected.text : base}>
+                        <box
+                          flexDirection="row"
+                          backgroundColor={hot() ? theme.selected.background : undefined}
+                          onMouseMove={(event: { stopPropagation(): void }) => {
+                            stop(event)
+                            setSelectedAgent(agent.sessionID)
+                            setHoverItem(key)
+                          }}
+                          onMouseOut={() => hoverItem() === key && setHoverItem(undefined)}
+                          onMouseUp={(event: { stopPropagation(): void }) => {
+                            stop(event)
+                            openAgentTask(item.id, agent.sessionID)
+                          }}
+                        >
+                          <text flexShrink={1} wrapMode="none" fg={hot() ? theme.selected.text : base}>
                             {clip(item.title, 70)}
                           </text>
                           <text flexShrink={0} fg={ramp(status()?.urgency ?? 1)}>
