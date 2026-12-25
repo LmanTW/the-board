@@ -4,6 +4,11 @@
 
 First public release.
 
+- The queue's memory limits are percentages of the machine's RAM (`minFreePercent`, `budgetPercent`), so the same settings
+  fit a 4 GB and a 64 GB machine. `minFreeMb` and `budgetMb` still set a fixed size for a weight and win over the percentage.
+- `agent_dispatch` starts a new named agent with a task as its first prompt, which says who started it and how to report
+  back. The rules tell agents never to use it unless the human or their own task says to, and it is limited to three agents
+  in ten minutes.
 - `agent_send` lets an agent message another one by name. The message reaches the other agent as a wake-up prompt, merged
   with whatever else wakes it, and says who wrote it and how to answer. One agent may send another five messages in ten
   minutes, so two agents cannot answer each other without end.

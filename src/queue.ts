@@ -5,7 +5,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { fence, formatWake } from "./format.js"
-import { bootId, freeMemoryMb, isAlive, lastCheck, readExit, readProc, readTail, sessionUsage, systemUsage } from "./proc.js"
+import { bootId, freeMemoryMb, isAlive, lastCheck, readExit, readProc, readTail, sessionUsage, systemUsage, totalMemoryMb } from "./proc.js"
 
 export { fence, formatWake, freeMemoryMb, systemUsage }
 
@@ -16,8 +16,13 @@ export type QueueOptions = {
   lightCost: number
   heavyCost: number
   watchCost: number
-  minFreeMb: Record<Weight, number>
-  budgetMb: Record<Weight, number>
+  /** Free memory a job needs before it starts, as a percentage of the machine's RAM. */
+  minFreePercent: Record<Weight, number>
+  /** Memory a job's processes may use, as a percentage of the machine's RAM. */
+  budgetPercent: Record<Weight, number>
+  /** An absolute limit in MB for a weight, instead of its percentage. */
+  minFreeMb: Partial<Record<Weight, number>>
+  budgetMb: Partial<Record<Weight, number>>
   defaultTimeoutSec: number
   maxTimeoutSec: number
   maxWaitSec: number
@@ -32,8 +37,11 @@ export const DEFAULTS: QueueOptions = {
   lightCost: 1,
   heavyCost: 3,
   watchCost: 0,
-  minFreeMb: { light: 1024, heavy: 6144, watch: 1024 },
-  budgetMb: { light: 2048, heavy: 8192, watch: 2048 },
+  // On a 16 GB machine these are 1 GB and 6 GB free, and 2 GB and 8 GB of budget.
+  minFreePercent: { light: 6.25, heavy: 37.5, watch: 6.25 },
+  budgetPercent: { light: 12.5, heavy: 50, watch: 12.5 },
+  minFreeMb: {},
+  budgetMb: {},
   defaultTimeoutSec: 1800,
   maxTimeoutSec: 7200,
   maxWaitSec: 3600,
@@ -178,6 +186,19 @@ function releaseAtExit(file: string, mine: string) {
   })
 }
 
+/** What a weight may use and needs free, in MB: an absolute option wins, else its percentage of the machine's RAM. */
+export function memoryLimit(
+  options: Pick<QueueOptions, "minFreePercent" | "budgetPercent" | "minFreeMb" | "budgetMb">,
+  kind: "minFree" | "budget",
+  weight: Weight,
+  totalMb = totalMemoryMb() ?? 16384,
+) {
+  const absolute = kind === "minFree" ? options.minFreeMb[weight] : options.budgetMb[weight]
+  if (absolute !== undefined) return absolute
+  const percent = kind === "minFree" ? options.minFreePercent[weight] : options.budgetPercent[weight]
+  return Math.round((totalMb * percent) / 100)
+}
+
 export function quote(value: string) {
   return `'${value.replaceAll("'", `'\\''`)}'`
 }
@@ -212,6 +233,8 @@ export class CommandQueue {
   constructor(options: Partial<QueueOptions> = {}) {
     this.options = { ...DEFAULTS, ...options, minFreeMb: { ...DEFAULTS.minFreeMb, ...options.minFreeMb },
       budgetMb: { ...DEFAULTS.budgetMb, ...options.budgetMb },
+      minFreePercent: { ...DEFAULTS.minFreePercent, ...options.minFreePercent },
+      budgetPercent: { ...DEFAULTS.budgetPercent, ...options.budgetPercent },
     }
     this.load()
     this.ensureTimer()
@@ -298,6 +321,8 @@ export class CommandQueue {
   configure(options: Partial<QueueOptions>) {
     this.options = { ...this.options, ...options, minFreeMb: { ...this.options.minFreeMb, ...options.minFreeMb },
       budgetMb: { ...this.options.budgetMb, ...options.budgetMb },
+      minFreePercent: { ...this.options.minFreePercent, ...options.minFreePercent },
+      budgetPercent: { ...this.options.budgetPercent, ...options.budgetPercent },
     }
   }
 
@@ -408,7 +433,7 @@ export class CommandQueue {
           restored: j.restored,
           paused: j.paused === true,
           peakMb: j.peakMb,
-          budgetMb: this.options.budgetMb[j.weight],
+          budgetMb: this.budget(j.weight),
         }),
       ),
     }
@@ -593,9 +618,13 @@ export class CommandQueue {
     }
   }
 
+  private budget(weight: Weight) {
+    return memoryLimit(this.options, "budget", weight)
+  }
+
   private canStart(job: Persisted) {
     if (this.usedCost() + this.cost(job.weight) > this.options.capacity) return false
-    return freeMemoryMb() >= this.options.minFreeMb[job.weight]
+    return freeMemoryMb() >= memoryLimit(this.options, "minFree", job.weight)
   }
 
   private pump() {
@@ -662,7 +691,7 @@ export class CommandQueue {
       overBudget: reason === "budget",
       weight: job.weight,
       peakMb: job.peakMb,
-      budgetMb: this.options.budgetMb[job.weight],
+      budgetMb: this.budget(job.weight),
       lost,
       restored: job.restored,
       waitedMs: startedAt - job.queuedAt,
@@ -858,7 +887,7 @@ export class CommandQueue {
         job.peakMb = usage.mb
         changed = true
       }
-      if (usage.mb > this.options.budgetMb[job.weight]) {
+      if (usage.mb > this.budget(job.weight)) {
         this.killed.set(job.id, "budget")
         this.kill(job)
       } else if (job.pauseAfterMs === undefined && job.startedAt !== null && now > job.startedAt + job.timeoutMs) {

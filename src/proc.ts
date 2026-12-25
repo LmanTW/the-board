@@ -14,6 +14,19 @@ export function freeMemoryMb() {
   }
 }
 
+/** The machine's RAM in MB, or undefined where /proc/meminfo cannot be read. */
+export function totalMemoryMb() {
+  try {
+    const line = readFileSync("/proc/meminfo", "utf8")
+      .split("\n")
+      .find((l) => l.startsWith("MemTotal:"))
+    const mb = line ? Math.floor(Number(line.split(/\s+/)[1]) / 1024) : 0
+    return mb > 0 ? mb : undefined
+  } catch {
+    return undefined
+  }
+}
+
 let cpuSample = { idle: 0, total: 0, at: 0, pct: 0 }
 
 export function systemUsage() {

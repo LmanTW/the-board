@@ -10,7 +10,7 @@ Options go in the plugin entry of `opencode.jsonc`. Every option is optional.
       "options": {
         "reviewRequest": false,
         "capacity": 4,
-        "minFreeMb": { "heavy": 4096 }
+        "minFreePercent": { "heavy": 25 }
       }
     }
   ]
@@ -36,8 +36,10 @@ one, the watcher still reports every review and comment from anyone other than y
 | `lightCost`         | `1`                                               | Cost of a `light` job.                                                           |
 | `heavyCost`         | `3`                                               | Cost of a `heavy` job (with the default capacity, a heavy job runs alone).       |
 | `watchCost`         | `0`                                               | Cost of a `watch` job. Watchers take no slot and never wait behind other jobs.  |
-| `minFreeMb`         | `{ light: 1024, heavy: 6144, watch: 1024 }`       | Free memory a job of that weight needs before it starts.                         |
-| `budgetMb`          | `{ light: 2048, heavy: 8192, watch: 2048 }`       | Memory a job's processes may use. A job over it is killed and reported as such.  |
+| `minFreePercent`    | `{ light: 6.25, heavy: 37.5, watch: 6.25 }`       | Free memory a job of that weight needs before it starts, as a percentage of the machine's RAM. |
+| `budgetPercent`     | `{ light: 12.5, heavy: 50, watch: 12.5 }`        | Memory a job's processes may use, as a percentage of the machine's RAM. A job over it is killed and reported as such. |
+| `minFreeMb`         | none                                              | A limit in MB for a weight, instead of its percentage.                           |
+| `budgetMb`          | none                                              | A budget in MB for a weight, instead of its percentage.                          |
 | `defaultTimeoutSec` | `1800`                                            | Timeout of a command that gives none.                                            |
 | `maxTimeoutSec`     | `7200`                                            | Upper limit for any timeout.                                                     |
 | `maxWaitSec`        | `3600`                                            | A job still waiting for a slot after this long is dropped.                       |
@@ -45,7 +47,10 @@ one, the watcher still reports every review and comment from anyone other than y
 | `batchMs`           | `3000`                                            | Results and answers for one session that arrive within this long of each other are sent as one message. |
 | `logDir`            | `~/.local/share/opencode/command-queue`           | State file and job logs. Logs are kept for 7 days.                               |
 
-`minFreeMb` and `budgetMb` merge with the defaults, so you can set one weight and keep the others.
+The memory limits follow the machine's RAM: on a 16 GB machine the defaults are 1 GB, 6 GB and 1 GB free, and 2 GB, 8 GB and
+2 GB of budget, and on a 64 GB machine a heavy job may use 32 GB. Set a percentage for a weight with `minFreePercent` or
+`budgetPercent`, or a fixed size with `minFreeMb` or `budgetMb`, which wins over the percentage for that weight. All four
+merge with the defaults, so you can set one weight and keep the others.
 
 A timeout sends `SIGTERM` and then, 5 seconds later, `SIGKILL` to the job's whole process group.
 
