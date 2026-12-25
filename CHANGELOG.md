@@ -4,8 +4,9 @@
 
 First public release.
 
-- The web board works on a phone: the page uses the device's width (it was shrunk from a 980 px layout), text is 19 px on a
-  touch screen instead of 13, a tap clicks and a drag scrolls, the on-screen keyboard does not open by itself (the terminal's
+- The web board works on a phone: the page uses the device's width (it was shrunk from a 980 px layout), text is 16 px on a
+  touch screen instead of 13, a tap clicks, a drag scrolls and the scroll carries on after the finger lifts and slows to a
+  stop, a touch stops it, the on-screen keyboard does not open by itself (the terminal's
   hidden text field has `inputmode="none"`, so a hardware keyboard still types), and on a narrow screen the tabs and pop-up
   menus use a layout that fits about 35 columns.
 - Every queued job runs in a cgroup v2 of its own with a memory limit the kernel enforces (its budget times `hardLimitFactor`),

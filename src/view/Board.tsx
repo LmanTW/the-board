@@ -25,9 +25,6 @@ const age = (at: number) => {
   return s < 90 ? `${s}s` : s < 5400 ? `${Math.round(s / 60)}m` : `${Math.round(s / 3600)}h`
 }
 
-/** The short name of a tab for a narrow screen: the full label would not fit four times in a row. */
-const tabName = (item: { key: string; label: string }) => (item.label === "Questions" ? "Asks" : item.label === "Roadmap" ? "Plan" : item.label)
-
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
@@ -37,6 +34,9 @@ export function Board(props: { host: BoardHost }) {
   const host = props.host
   const api = host.api
   const theme = host.theme
+  // A phone has about 35 columns. Labels never wrap there: a label that does not fit ends in an ellipsis, and only prose wraps.
+  const dimensions = useTerminalDimensions()
+  const narrow = () => dimensions().width < 70
   const [snapshot, setSnapshot] = createSignal<Snapshot>(emptySnapshot)
   const snapTasks = createMemo(() => snapshot().tasks)
   const snapEntries = createMemo(() => snapshot().entries)
@@ -677,7 +677,7 @@ export function Board(props: { host: BoardHost }) {
               border
               borderStyle="rounded"
               borderColor={selected() ? color("warning") : isActive(agent) ? color("success") : border}
-              title={` ${agent.name} · ${seen()} `}
+              title={` ${clip(agent.name, 14)} · ${seen()} `}
               flexDirection="column"
               paddingLeft={1}
               paddingRight={1}
@@ -699,8 +699,8 @@ export function Board(props: { host: BoardHost }) {
                       const hot = () => hoverItem() === key
                       return (
                         <box
-                          flexDirection="row"
-                          backgroundColor={hot() ? theme.selected.background : undefined}
+                          flexDirection={narrow() ? "column" : "row"}
+$1backgroundColor={hot() ? theme.selected.background : undefined}
                           onMouseMove={(event: { stopPropagation(): void }) => {
                             stop(event)
                             setSelectedAgent(agent.sessionID)
@@ -714,10 +714,10 @@ export function Board(props: { host: BoardHost }) {
                         >
                           <text flexShrink={1} wrapMode="none" fg={hot() ? theme.selected.text : base}>
                             {item.pr ? `#${item.pr} ` : ""}
-                            {clip(item.title, 70)}
+                            {clip(item.title, narrow() ? Math.max(8, dimensions().width - 10 - (item.pr ? String(item.pr).length + 2 : 0)) : 70)}
                           </text>
                           <text flexShrink={0} fg={ramp(label()?.urgency ?? 1)}>
-                            {` (${label()?.label ?? item.state})`}
+                            {`${narrow() ? "" : " "}(${label()?.label ?? item.state})`}
                           </text>
                         </box>
                       )
@@ -734,8 +734,8 @@ export function Board(props: { host: BoardHost }) {
                       const hot = () => hoverItem() === key
                       return (
                         <box
-                          flexDirection="row"
-                          backgroundColor={hot() ? theme.selected.background : undefined}
+                          flexDirection={narrow() ? "column" : "row"}
+$1backgroundColor={hot() ? theme.selected.background : undefined}
                           onMouseMove={(event: { stopPropagation(): void }) => {
                             stop(event)
                             setSelectedAgent(agent.sessionID)
@@ -748,10 +748,10 @@ export function Board(props: { host: BoardHost }) {
                           }}
                         >
                           <text flexShrink={1} wrapMode="none" fg={hot() ? theme.selected.text : base}>
-                            {clip(item.title, 70)}
+                            {clip(item.title, narrow() ? Math.max(8, dimensions().width - 10) : 70)}
                           </text>
                           <text flexShrink={0} fg={ramp(status()?.urgency ?? 1)}>
-                            {` (${status()?.label ?? item.status})`}
+                            {`${narrow() ? "" : " "}(${status()?.label ?? item.status})`}
                           </text>
                         </box>
                       )
@@ -776,34 +776,31 @@ export function Board(props: { host: BoardHost }) {
           ? snapAgents().filter(isActive).length
           : snapTasks().filter((t) => !t.archived).length
 
-  // On a narrow screen (a phone) the tabs lose their brackets and the key hint, or they would wrap and tear apart.
+  // The same tabs at every width, with the same padding: [  1 PRs (3)  ]. On a narrow screen they flow onto a second row as
+  // whole tabs, so none is ever torn apart; the key hint, which would wrap, is left out.
   const Tabs = () => {
-    const dimensions = useTerminalDimensions()
-    const narrow = () => dimensions().width < 70
     return (
-      <box flexDirection="row" gap={1} border={["bottom"]} borderStyle="single" borderColor={border} flexShrink={0}>
+      <box flexDirection="row" flexWrap={narrow() ? "wrap" : "no-wrap"} gap={narrow() ? 0 : 1} border={["bottom"]} borderStyle="single" borderColor={border} flexShrink={0}>
         <For each={TABS}>
           {(item) => {
             const active = () => tab() === item.id
             const alert = () => item.id === "questions" && pending().length > 0
+            const pad = "  "
             return (
-              <box flexDirection="row" flexShrink={0} onMouseUp={() => setTab(item.id)}>
-                <text fg={active() ? theme.action : color("muted")}>
-                  {narrow() ? "" : "[  "}
-                  {narrow() ? tabName(item) : `${item.key} ${item.label}`}
+              <box flexDirection="row" flexShrink={0} marginRight={narrow() ? 1 : 0} onMouseUp={() => setTab(item.id)}>
+                <text fg={active() ? theme.action : color("muted")} wrapMode="none">
+                  {`[${pad}${item.key} ${item.label}`}
                 </text>
                 <Show when={badge(item.id) > 0}>
-                  <text fg={alert() ? color("warning") : color("muted")}>{`${narrow() ? "" : " "}(${badge(item.id)})`}</text>
+                  <text fg={alert() ? color("warning") : color("muted")} wrapMode="none">{` (${badge(item.id)})`}</text>
                 </Show>
-                <Show when={!narrow()}>
-                  <text fg={active() ? theme.action : color("muted")}>{"  ]"}</text>
-                </Show>
+                <text fg={active() ? theme.action : color("muted")} wrapMode="none">{`${pad}]`}</text>
               </box>
             )
           }}
         </For>
-        <box flexGrow={1} />
         <Show when={!narrow()}>
+          <box flexGrow={1} />
           <box flexDirection="row" paddingRight={1}>
             <text fg={color("muted")}>tab switch · esc close</text>
           </box>
@@ -952,14 +949,17 @@ export function Board(props: { host: BoardHost }) {
             border
             borderStyle="rounded"
             borderColor={index() === selectedIndex() ? color("warning") : color("muted")}
-            title={` ${clip(q.question, 70)} · ${age(q.askedAt)} ago `}
+            title={narrow() ? ` ${age(q.askedAt)} ago ` : ` ${clip(q.question, 70)} · ${age(q.askedAt)} ago `}
             flexDirection="column"
             paddingLeft={1}
             paddingRight={1}
             onMouseMove={() => setSelectedId(q.id)}
             onMouseUp={() => void answerQuestion(q.id)}
           >
-            <text fg={color("muted")}>{q.context.trim() || "No description."}</text>
+            <Show when={narrow()}>
+              <text wrapMode="word" fg={base} marginBottom={1}>{q.question}</text>
+            </Show>
+            <text wrapMode="word" fg={color("muted")}>{q.context.trim() || "No description."}</text>
           </box>
         )}
       </For>

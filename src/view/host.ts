@@ -48,6 +48,11 @@ export interface SelectOption<T> {
   disabled?: boolean
   /** Muted text after the title. */
   description?: string
+  /**
+   * The description is a label that must stay on one line, such as a path. On a narrow screen it goes under the title and
+   * loses its start (…/projects/app) when it does not fit, where prose would wrap.
+   */
+  descriptionIsLabel?: boolean
   /** Marks the option that is in effect now with a ● in front of it. */
   current?: boolean
 }

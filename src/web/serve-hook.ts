@@ -83,7 +83,7 @@ export function boardPage(base: string) {
   return (
     `<!doctype html><meta charset="utf-8"><title>The Board</title>` +
     // Without this a phone lays the page out 980 px wide and shrinks it to fit, which makes the text tiny.
-    `<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">` +
+    `<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">` +
     `<style>${FONT_CSS}</style>` +
     `<link rel="preload" as="font" type="font/woff2" crossorigin href="${base}fonts/commit-mono-400.woff2">` +
     `<body data-board-base="${base}" data-board-font="${BOARD_FONT}" style="margin:0;background:#0a0a0a;overflow:hidden;overscroll-behavior:none;touch-action:none;-webkit-text-size-adjust:100%">` +

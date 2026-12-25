@@ -31,6 +31,9 @@ export const defaultTheme: BoardTheme = {
 /** The dialog widths of OpenCode's dialogWidth(). */
 const dialogWidth = (size: "medium" | "large") => (size === "large" ? 88 : 60)
 
+/** A label that ends in the part worth reading, as a path does: it loses its start when it does not fit. */
+export const fitStart = (text: string, max: number) => (text.length > max ? `…${text.slice(text.length - (max - 1))}` : text)
+
 /** A left and right bar of ┃ and nothing else: OpenCode's SplitBorder, used by its toasts. */
 const splitBorder = {
   topLeft: "",
@@ -168,19 +171,27 @@ export function createWebHost(options: WebHostOptions) {
             // is in effect carries a ●, and the pointer moves the focus only when it moves (not when rows scroll).
             render: () => {
               const dimensions = useTerminalDimensions()
-              const height = () => Math.min(input.options.length, Math.max(3, Math.floor(dimensions().height / 2) - 6))
+              // Rows the list wants: on a phone an option with a path or a description takes a second row, which the list must leave room for.
+              const wanted = () => input.options.reduce((rows, option) => rows + 1 + (narrow() && option.description ? (option.descriptionIsLabel ? 1 : 2) : 0), 0)
+              const height = () => Math.min(wanted(), Math.max(3, Math.floor(dimensions().height / 2) - 6))
               // A phone has about 35 columns: the dialog's side padding and the option indent leave room for four words.
               const narrow = () => dimensions().width < 70
+              // What a title may take: the dialog's width less its padding, the "esc" and the gap before it. Longer ends in an ellipsis.
+              const pad = () => (narrow() ? 1 : 3)
+              const room = () => Math.max(8, Math.min(dialogWidth(input.size === "large" ? "large" : "medium"), dimensions().width - 2) - 2 * pad() - 7)
+              const fit = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
+              // What an option's own line may take: the dialog's width less the padding of the dialog, the list and the row.
+              const lineRoom = (current: boolean) => Math.max(8, Math.min(dialogWidth(input.size === "large" ? "large" : "medium"), dimensions().width - 2) - 2 * pad() - 4 - (current ? 2 : 0))
               let list: { scrollChildIntoView?(id: string): void } | undefined
               createEffect(() => {
                 const position = cursor()
                 queueMicrotask(() => list?.scrollChildIntoView?.(`select-option-${position}`))
               })
               return (
-                <box flexDirection="column" paddingLeft={narrow() ? 1 : 3} paddingRight={narrow() ? 1 : 3} paddingBottom={1}>
+                <box flexDirection="column" paddingLeft={pad()} paddingRight={pad()} paddingBottom={1}>
                   <box flexDirection="row" justifyContent="space-between" gap={2} paddingLeft={1} paddingRight={1}>
-                    <text attributes={TextAttributes.BOLD} fg={theme.text.base} flexShrink={1}>
-                      {input.title}
+                    <text attributes={TextAttributes.BOLD} fg={theme.text.base} flexShrink={1} wrapMode="none">
+                      {fit(input.title, room())}
                     </text>
                     <text fg={theme.text.muted} flexShrink={0} onMouseUp={() => finish(undefined)}>
                       esc
@@ -219,12 +230,23 @@ export function createWebHost(options: WebHostOptions) {
                                   ●
                                 </text>
                               </Show>
-                              <text flexGrow={1} fg={fg()} overflow="hidden" wrapMode={narrow() ? "word" : "none"}>
-                                {option.title}
-                                <Show when={option.description}>
-                                  <span style={{ fg: active() ? theme.focused.text : theme.text.muted }}>{" " + option.description}</span>
+                              <box flexGrow={1} flexDirection="column">
+                                <text fg={fg()} overflow="hidden" wrapMode="none">
+                                  {option.title}
+                                  <Show when={option.description && !narrow()}>
+                                    <span style={{ fg: active() ? theme.focused.text : theme.text.muted }}>{" " + option.description}</span>
+                                  </Show>
+                                </text>
+                                <Show when={option.description && narrow()}>
+                                  <text
+                                    wrapMode={option.descriptionIsLabel ? "none" : "word"}
+                                    overflow="hidden"
+                                    fg={active() ? theme.focused.text : theme.text.muted}
+                                  >
+                                    {option.descriptionIsLabel ? fitStart(option.description!, lineRoom(!!option.current)) : option.description}
+                                  </text>
                                 </Show>
-                              </text>
+                              </box>
                             </box>
                           </box>
                         )
@@ -294,6 +316,7 @@ export function createWebHost(options: WebHostOptions) {
       options: choices.map((choice) => ({
         title: choice.name,
         description: choice.directory,
+        descriptionIsLabel: true,
         value: choice.directory,
         current: choice.directory === current,
       })),
@@ -307,7 +330,13 @@ export function createWebHost(options: WebHostOptions) {
     ...(options.onSignOut ? [{ id: "the-board.signout", title: "Board: sign out", bind: "o", palette: true, run: () => options.onSignOut!() }] : []),
   ])
 
-  const ProjectBar = () => (
+  const ProjectBar = () => {
+    const dimensions = useTerminalDimensions()
+    const narrow = () => dimensions().width < 70
+    const signOut = () => (options.onSignOut ? (narrow() ? "  sign out" : "  o sign out").length : 0)
+    // The path takes what the label, the hints and the padding leave, and keeps its end when it is longer.
+    const room = () => Math.max(8, dimensions().width - 2 - "Project: ".length - (narrow() ? 0 : "p switch".length) - signOut() - 1)
+    return (
     <box
       flexDirection="row"
       flexShrink={0}
@@ -318,20 +347,23 @@ export function createWebHost(options: WebHostOptions) {
       borderColor={theme.border}
       onMouseUp={() => void chooseProject()}
     >
-      <text fg={theme.text.muted}>Project: </text>
-      <text fg={theme.action}>{directory() ?? "default"}</text>
+      <text fg={theme.text.muted} flexShrink={0}>Project: </text>
+      <text fg={theme.action} wrapMode="none" flexShrink={1}>{fitStart(directory() ?? "default", room())}</text>
       <box flexGrow={1} />
-      <text fg={theme.text.muted}>p switch</text>
+      <Show when={!narrow()}>
+        <text fg={theme.text.muted}>p switch</text>
+      </Show>
       <Show when={options.onSignOut}>
         <box onMouseUp={(event: { stopPropagation(): void }) => {
           event.stopPropagation()
           options.onSignOut!()
         }}>
-          <text fg={theme.text.muted}>{"  o sign out"}</text>
+          <text fg={theme.text.muted} flexShrink={0}>{narrow() ? "  sign out" : "  o sign out"}</text>
         </box>
       </Show>
     </box>
-  )
+    )
+  }
 
   const App = () => (
     <box width="100%" height="100%" flexDirection="column" backgroundColor={theme.background}>

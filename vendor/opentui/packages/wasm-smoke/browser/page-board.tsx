@@ -127,8 +127,17 @@ try {
   const web = createWebHost({
     api,
     renderer,
-    directory: live ? initialDirectory : undefined,
-    projects: httpApi ? () => httpApi.projects() : undefined,
+    directory: live ? initialDirectory : query.get("sample") ? "/home/someone/work/clients/acme-corporation/internal/billing-service" : undefined,
+    // The sample page lists a few projects with long paths, so the switcher can be looked at without a server.
+    projects: httpApi
+      ? () => httpApi.projects()
+      : query.get("sample")
+        ? async () => [
+            { directory: "/root/projects/the-board", name: "the-board" },
+            { directory: "/root/projects/opentui-wasm/upstream/packages/wasm-smoke", name: "wasm-smoke" },
+            { directory: "/home/someone/work/clients/acme-corporation/internal/billing-service", name: "billing-service" },
+          ]
+        : undefined,
     // Only a page that signed in through the login form has a session to end.
     // On OpenCode's own port the sign-in belongs to OpenCode (a pairing cookie or the browser's saved credentials), which a page cannot end.
     onSignOut: live && !direct && !base ? () => void fetch("/logout", { method: "POST", credentials: "same-origin" }).finally(() => location.assign("/login")) : undefined,

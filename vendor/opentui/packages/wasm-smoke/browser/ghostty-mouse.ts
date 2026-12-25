@@ -3,7 +3,7 @@
 // (mode 1006) reports, the way a desktop terminal does, whenever the application has turned mouse tracking on.
 // Hold Shift to select text instead, as in other terminals.
 
-import { createTouchTracker } from "./touch.ts"
+import { createMomentum, createTouchTracker } from "./touch.ts"
 import { createWheelAccumulator, wheelLines } from "./wheel.ts"
 
 interface TerminalLike {
@@ -105,21 +105,58 @@ export function forwardMouse(terminal: TerminalLike, send: (report: string) => v
   // A finger: a drag scrolls and a short touch clicks. ghostty-web cancels the mouse events a touch would make, so they are made here.
   const touch = createTouchTracker()
   const at = (point: { clientX: number; clientY: number }, clamp = false) => cellAt(point as MouseEvent, clamp)
+  const cellHeight = () => terminal.renderer?.getMetrics().height ?? 0
+  let lastCell: { column: number; row: number } | undefined
+
+  // The glide after a lift: one scroll report per whole line, advanced on every animation frame.
+  let glide: number | undefined
+  let stoppedGlide = false
+  const stopGlide = () => {
+    if (glide === undefined) return false
+    cancelAnimationFrame(glide)
+    glide = undefined
+    return true
+  }
+  const startGlide = (speed: number, cell: { column: number; row: number }) => {
+    stopGlide()
+    const momentum = createMomentum()
+    momentum.start(speed)
+    if (!momentum.active) return
+    const lines = createWheelAccumulator()
+    let before = performance.now()
+    const frame = (now: number) => {
+      const steps = lines.push(momentum.step(now - before))
+      before = now
+      for (let step = 0; step < Math.abs(steps); step++) report(steps < 0 ? 64 : 65, cell)
+      glide = momentum.active && terminal.hasMouseTracking() ? requestAnimationFrame(frame) : undefined
+    }
+    glide = requestAnimationFrame(frame)
+  }
+
   const touchStart = (event: TouchEvent) => {
+    // A finger on the screen stops a glide, and that touch is not a tap: it was only meant to stop.
+    stoppedGlide = stopGlide()
     if (!terminal.hasMouseTracking() || event.touches.length !== 1) return touch.cancel()
-    touch.begin(event.touches[0].clientX, event.touches[0].clientY)
+    touch.begin(event.touches[0].clientX, event.touches[0].clientY, performance.now())
   }
   const touchMove = (event: TouchEvent) => {
     if (!touch.active) return
     const point = event.touches[0]
-    const steps = touch.move(point.clientX, point.clientY, terminal.renderer?.getMetrics().height ?? 0)
+    const steps = touch.move(point.clientX, point.clientY, cellHeight(), performance.now())
     if (touch.scrolling) event.preventDefault()
     const cell = at(point, true)
+    if (cell) lastCell = cell
     if (!cell) return
     for (let step = 0; step < Math.abs(steps); step++) report(steps < 0 ? 64 : 65, cell)
   }
   const touchEnd = (event: TouchEvent) => {
+    const speed = touch.fling(cellHeight(), performance.now())
     const tap = touch.end()
+    if (speed !== 0 && lastCell) startGlide(speed, lastCell)
+    if (stoppedGlide) {
+      stoppedGlide = false
+      return
+    }
     if (!tap) return
     const cell = at({ clientX: tap.x, clientY: tap.y })
     if (!cell) return
@@ -132,7 +169,7 @@ export function forwardMouse(terminal: TerminalLike, send: (report: string) => v
   host.addEventListener("touchstart", touchStart, { capture: true, passive: true })
   host.addEventListener("touchmove", touchMove, { capture: true, passive: false })
   host.addEventListener("touchend", touchEnd, { capture: true })
-  host.addEventListener("touchcancel", () => touch.cancel(), { capture: true })
+  host.addEventListener("touchcancel", () => (touch.cancel(), stopGlide()), { capture: true })
 
   // Capture phase on the container runs before ghostty-web's own handlers on the elements inside it.
   host.addEventListener("mousedown", down, { capture: true })
@@ -145,6 +182,7 @@ export function forwardMouse(terminal: TerminalLike, send: (report: string) => v
     host.removeEventListener("touchstart", touchStart, { capture: true })
     host.removeEventListener("touchmove", touchMove, { capture: true })
     host.removeEventListener("touchend", touchEnd, { capture: true })
+    stopGlide()
     terminal.attachCustomWheelEventHandler?.(() => false)
   }
 }
