@@ -45,3 +45,4 @@ Task titles and the description of a queued command start with a capital letter.
 Keep task names short: 2 to 5 words, at most 40 characters, on a single line, because the roadmap shows them on one narrow line that does not wrap. Never put a sentence in a task name: use the note for detail.
 Keep the description of a queued command just as short: 2 to 5 words, at most 40 characters, on a single line, because the queue does not wrap it either. Never paste the command into it.
 A task id is not a name: keep it lowercase.
+When you are asked what task you are working on, or you tell the human about a task in your own words, say its title, never its id: the human reads titles on the board and does not know the ids. For example "I'm working on Agents tab", not "I'm working on agents-tab". Use an id only where a tool asks for one.

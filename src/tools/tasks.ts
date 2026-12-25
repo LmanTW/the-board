@@ -97,6 +97,7 @@ export function registerTaskTools(editor: Editor, { tasks, store, notify, names,
     description: [
       "Show the whole roadmap of this project: every task from every agent as a tree, with its status, its note, the PRs attached to it and the agent that owns it.",
       "The first line tells you your own name, and your own tasks are marked \"(you)\", so you can tell which task is yours and which belong to other agents.",
+      "Each line starts with the task's id, which only the task tools take; the title follows it. When you tell the human which task you are working on, say its title, never its id.",
       "Do not change another agent's task unless the human asks you to: work on your own, and add subtasks under it.",
       "By default finished tasks that were archived are left out; pass `archived: true` to include them, or `mine: true` to show only your own tasks.",
     ].join(" "),
