@@ -17,6 +17,23 @@ export function formatMessage(from: string, message: string) {
   ].join("\n\n")
 }
 
+/** The first prompt of an agent another agent started. It has no other context, so it says who started it, what for, and how to report. */
+export function formatDispatch(from: string, name: string, task: string) {
+  return [
+    `# You were started by ${from}`,
+    `You are ${name}, a new agent on this project. ${from}, another agent, started you (not the human) to do the task below.`,
+    "## Task",
+    task.trim(),
+    [
+      "## How to work",
+      "- Add a task for this work to the roadmap with task_update before you start, and keep its status current.",
+      `- When you are done, or blocked, tell ${from} with agent_send (to: "${from}"): what you did, where, and what is left. ${from} is waiting for that message.`,
+      "- Ask the human with board_ask only for a decision that is theirs.",
+      "- Do not start other agents with agent_dispatch unless the task above says to.",
+    ].join("\n"),
+  ].join("\n\n")
+}
+
 /**
  * Stops two agents from answering each other without end: one sender may send a few messages to one recipient per
  * window, and the next is refused until the window has passed.

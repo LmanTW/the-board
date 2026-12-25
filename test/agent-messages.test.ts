@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { findAgent, formatMessage, MessageLimiter } from "../src/agent-messages.ts"
+import { findAgent, formatDispatch, formatMessage, MessageLimiter } from "../src/agent-messages.ts"
 
 describe("findAgent", () => {
   const names = { ses_a: "Alma", ses_b: "Otis" }
@@ -51,5 +51,25 @@ describe("MessageLimiter", () => {
     expect(limiter.take("a", "b", 1)).toBeGreaterThan(0)
     expect(limiter.take("b", "a", 1)).toBe(0)
     expect(limiter.take("a", "c", 1)).toBe(0)
+  })
+})
+
+describe("formatDispatch", () => {
+  const text = formatDispatch("Alma", "Otis", "  Fix the flaky test in queue.test.ts.  ")
+
+  test("tells the new agent its name, who started it, and that the human did not", () => {
+    expect(text.startsWith("# You were started by Alma\n")).toBe(true)
+    expect(text).toContain("You are Otis")
+    expect(text).toContain("(not the human)")
+  })
+
+  test("carries the task, trimmed", () => {
+    expect(text).toContain("## Task\n\nFix the flaky test in queue.test.ts.\n\n")
+  })
+
+  test("says how to report back, and not to start agents of its own", () => {
+    expect(text).toContain('agent_send (to: "Alma")')
+    expect(text).toContain("task_update")
+    expect(text).toContain("Do not start other agents with agent_dispatch")
   })
 })

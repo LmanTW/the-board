@@ -113,6 +113,7 @@ a watcher's message instead of polling. Set `context: false` to leave them out a
 | `board_ask`                                                       | Ask the human a question with options; the answer arrives as a message. |
 | `run_queued`, `queue_status`, `queue_cancel`                      | Run, inspect and cancel queued commands; results arrive as messages.   |
 | `agent_send`                                                      | Send a message to another agent by name; it arrives as a wake-up prompt. |
+| `agent_dispatch`                                                  | Start a new agent with a task. Agents are told not to use it unless asked. |
 
 ## How it works
 
