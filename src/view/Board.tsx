@@ -833,7 +833,8 @@ export function Board(props: { host: BoardHost }) {
             <For each={group.entries}>
               {(entry, index) => {
                 const prefix = () => (entry.pr ? `#${entry.pr} ` : "")
-                const agoText = () => `${age(entry.updatedAt)} ago`
+                // "amber · 3m ago": the agent that owns the PR, then how long ago it last changed.
+                const agoText = () => `${entry.agent ? `${entry.agent} · ` : ""}${age(entry.updatedAt)} ago`
                 const titleMax = () => (prsWidth() > 0 ? Math.max(8, prsWidth() - prefix().length - agoText().length - 2) : 60)
                 const selected = () => prList()[prIndex()]?.url === entry.url
                 const fg = () => (selected() ? theme.selected.text : base)

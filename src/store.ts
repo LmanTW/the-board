@@ -10,6 +10,8 @@ export type Entry = {
   note: string
   sessionID: string | null
   updatedAt: number
+  /** The name of the agent whose session owns it. Filled in when the board is read, never stored. */
+  agent?: string | null
 }
 
 export type Board = { entries: Entry[] }

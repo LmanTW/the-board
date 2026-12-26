@@ -21,6 +21,7 @@ const entry = {
     note: { type: "string" },
     sessionID: { type: ["string", "null"] },
     updatedAt: { type: "number" },
+    agent: { type: ["string", "null"] },
   },
   required: ["url", "pr", "task", "title", "state", "note", "sessionID", "updatedAt"],
   additionalProperties: false,

@@ -67,7 +67,7 @@ export default Plugin.define({
         await Promise.all(Object.keys(named).map(async (id) => void (times[id] = await sessionTimes(id))))
         return {
           states: STATES.map((s) => ({ ...s })),
-          entries,
+          entries: entries.map((e) => ({ ...e, agent: (e.sessionID && named[e.sessionID]) || null })),
           tasks: allTasks.map((t) => ({ ...t, agent: t.archived ? null : (t.sessionID && named[t.sessionID]) || null })),
           questions: await questions.list(),
           agents: buildAgents({ names: named, tasks: allTasks, entries, times, running: runningJobs(queueSnapshot.jobs), now: Date.now() }),

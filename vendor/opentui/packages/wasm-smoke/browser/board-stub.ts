@@ -11,9 +11,9 @@ export function createStubApi() {
   let snapshot: Snapshot = {
     states: STATES.map((s) => ({ ...s })),
     entries: [
-      { url: "https://github.com/acme/app/pull/101", pr: 101, task: "wasm", title: "Build OpenTUI for WebAssembly", state: "waiting_human", note: "Needs a decision on the image decoders.", sessionID: "ses_1", updatedAt: minutes(3) },
-      { url: "https://github.com/acme/app/pull/98", pr: 98, task: "binding", title: "Wasm FFI backend for core", state: "waiting_review", note: "", sessionID: "ses_2", updatedAt: minutes(41) },
-      { url: "https://github.com/acme/app/pull/95", pr: 95, task: "host", title: "Board host interface", state: "waiting_ci", note: "CI running on branch wasm.", sessionID: null, updatedAt: minutes(8) },
+      { url: "https://github.com/acme/app/pull/101", pr: 101, task: "wasm", title: "Build OpenTUI for WebAssembly", state: "waiting_human", note: "Needs a decision on the image decoders.", sessionID: "ses_1", agent: "amber", updatedAt: minutes(3) },
+      { url: "https://github.com/acme/app/pull/98", pr: 98, task: "binding", title: "Wasm FFI backend for core", state: "waiting_review", note: "", sessionID: "ses_2", agent: "birch", updatedAt: minutes(41) },
+      { url: "https://github.com/acme/app/pull/95", pr: 95, task: "host", title: "Board host interface", state: "waiting_ci", note: "CI running on branch wasm.", sessionID: null, agent: null, updatedAt: minutes(8) },
     ],
     tasks: [
       { id: "web-board", title: "Web board", status: "working", parent: null, note: "", sessionID: "ses_1", archived: false, agent: "amber", createdAt: now - 9e6, updatedAt: now - 1e5 },
