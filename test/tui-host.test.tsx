@@ -90,6 +90,7 @@ test("the host maps OpenCode's calls: toast, sessions, clipboard, size and direc
   expect(calls.navigated).toEqual([{ type: "session", sessionID: "ses_other" }])
   expect(host.directory()).toBe("/work/app")
   expect([host.columns(), host.rows()]).toEqual([120, 40])
+  expect(host.touch()).toBe(false)
   resize(34, 50)
   expect([host.columns(), host.rows()]).toEqual([34, 50])
   host.dispose()

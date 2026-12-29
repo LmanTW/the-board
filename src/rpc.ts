@@ -128,6 +128,7 @@ const job = {
     paused: { type: "boolean" },
     peakMb: { type: "number" },
     budgetMb: { type: "number" },
+    agent: { type: ["string", "null"] },
   },
   required: [
     "id",
@@ -164,6 +165,7 @@ const recent = {
     overBudget: { type: "boolean" },
     projectID: { type: "string" },
     sessionID: { type: "string" },
+    agent: { type: ["string", "null"] },
   },
   required: [
     "id",

@@ -26,6 +26,8 @@ export interface BoardTheme {
   text: { base: RGBA; muted: RGBA }
   /** A selected row of the board. In OpenCode's default theme the text turns orange and the background stays transparent. */
   selected: { text: RGBA; background: RGBA }
+  /** The scrollbars. Leave it out to keep OpenTUI's own dark ones, which suit a dark page only. */
+  scrollbar?: { track: RGBA; thumb: RGBA }
   action: RGBA
   info: RGBA
   success: RGBA
@@ -119,6 +121,11 @@ export interface BoardHost {
   rows(): number
   /** Width in columns of the area the board is drawn in, reactive. The view switches to its narrow layout below 70. */
   columns(): number
+  /**
+   * The main pointer is a finger. Nothing hovers then, so the view draws no selected row (the first one, or the one last
+   * touched) until a key moves the selection.
+   */
+  touch(): boolean
   /** Renders markdown. A host without syntax highlighting shows the text as it is. */
   Markdown(props: { content: string; streaming?: boolean }): JSX.Element
 }

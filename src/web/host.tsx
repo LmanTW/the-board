@@ -2,32 +2,15 @@
 import { RGBA, TextAttributes, type CliRenderer } from "@opentui/core"
 import { createEffect, createSignal, For, onCleanup, Show, type Accessor } from "solid-js"
 import { trackSize } from "../view/size.js"
-import type { BoardApi, BoardCommand, BoardHost, BoardTheme, DialogOptions, DialogTheme, SelectOption, ToastVariant } from "../view/host.js"
+import { palettes, type Palette } from "./theme.js"
+import type { BoardApi, BoardCommand, BoardHost, BoardTheme, DialogOptions, SelectOption, ToastVariant } from "../view/host.js"
 import { Board } from "../view/Board.js"
 import { useTerminalDimensions, type JSX } from "@opentui/solid"
 
-const rgb = (hex: string) => RGBA.fromHex(hex)
-
 const transparent = RGBA.fromInts(0, 0, 0, 0)
 
-/**
- * OpenCode's default theme ("opencode", dark), resolved from packages/tui/src/theme/assets/v2/opencode.json of v2.3.2,
- * so the page looks like the TUI. In that theme a selected board row only changes its text color and keeps a
- * transparent background (`background.action.primary.selected`), and the plain "action" text is the base text color.
- */
-export const defaultTheme: BoardTheme & DialogTheme = {
-  text: { base: rgb("#eeeeee"), muted: rgb("#808080") },
-  selected: { text: rgb("#fab283"), background: transparent },
-  background: rgb("#0a0a0a"),
-  raised: { base: rgb("#141414"), high: rgb("#1e1e1e") },
-  focused: { text: rgb("#0a0a0a"), background: rgb("#fab283") },
-  action: rgb("#eeeeee"),
-  info: rgb("#56b6c2"),
-  success: rgb("#7fd88f"),
-  warning: rgb("#f5a742"),
-  error: rgb("#e06c75"),
-  border: rgb("#484848"),
-}
+/** The dark palette, as it always was. The page follows the browser's color scheme (see theme.ts); this is for a host that wants one fixed. */
+export const defaultTheme: Palette = palettes.dark
 
 /** The dialog widths of OpenCode's dialogWidth(). */
 const dialogWidth = (size: "medium" | "large") => (size === "large" ? 88 : 60)
@@ -66,7 +49,10 @@ export interface WebHostOptions {
   onDirectory?: (directory: string) => void
   /** Signs the user out. When given, the project bar shows a "sign out" link and the "o" key runs it. */
   onSignOut?: () => void
-  theme?: BoardTheme & DialogTheme
+  /** The main pointer is a finger: nothing hovers, so a dialog shows no focused option until a key moves it. */
+  touch?: boolean
+  /** The colors, read each time they are drawn. Leave it out for the dark palette. Pass `followScheme().theme` to follow the browser. */
+  theme?: Palette
   openUrl?: (url: string) => void
   /**
    * The address that shows an agent session, which "Go to the session" opens in a new tab with `openUrl`. Omit it on a
@@ -148,12 +134,14 @@ export function createWebHost(options: WebHostOptions) {
       select<T extends string>(input: { title: string; options: SelectOption<T>[]; size?: "medium" | "large" }) {
         return new Promise<T | undefined>((resolve) => {
           const [cursor, setCursor] = createSignal(Math.max(0, input.options.findIndex((option) => !option.disabled)))
+          const [keyed, setKeyed] = createSignal(false)
           const finish = (value: T | undefined) => {
             closeDialog()
             resolve(value)
           }
           selectKeys = {
             move(delta) {
+              setKeyed(true)
               const count = input.options.length
               for (let step = 1; step <= count; step++) {
                 const next = (cursor() + delta * step + count * step) % count
@@ -210,7 +198,7 @@ export function createWebHost(options: WebHostOptions) {
                   >
                     <For each={input.options}>
                       {(option, index) => {
-                        const active = () => cursor() === index()
+                        const active = () => cursor() === index() && (!options.touch || keyed())
                         const fg = () =>
                           option.disabled ? theme.text.muted : active() ? theme.focused.text : option.current ? theme.selected.text : theme.text.base
                         return (
@@ -296,6 +284,7 @@ export function createWebHost(options: WebHostOptions) {
     directory,
     rows: () => sized.size().height,
     columns: () => sized.size().width,
+    touch: () => options.touch === true,
     Markdown: (props) => (
       <text wrapMode="word" fg={theme.text.base}>
         {props.content}

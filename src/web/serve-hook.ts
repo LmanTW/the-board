@@ -71,6 +71,12 @@ const FONT_CSS = [
   .map(([weight]) => `@font-face{font-family:"${BOARD_FONT}";font-weight:${weight};font-style:normal;font-display:block;src:url("fonts/commit-mono-${weight}.woff2") format("woff2")}`)
   .join("")
 
+/** The page's own colors, for the first frame and for what is not drawn in cells. The script sets `data-scheme` and the board's palette from the browser's setting. */
+export const PAGE_CSS =
+  `:root{--board-bg:#0a0a0a;--board-muted:#888}@media (prefers-color-scheme:light){:root{--board-bg:#fafafa;--board-muted:#6b6b6b}}` +
+  `:root[data-scheme=dark]{--board-bg:#0a0a0a;--board-muted:#888}:root[data-scheme=light]{--board-bg:#fafafa;--board-muted:#6b6b6b}` +
+  `html,body{background:var(--board-bg)}`
+
 const compress = promisify(gzip)
 
 const SECURITY_HEADERS = {
@@ -84,11 +90,13 @@ export function boardPage(base: string) {
     `<!doctype html><meta charset="utf-8"><title>The Board</title>` +
     // Without this a phone lays the page out 980 px wide and shrinks it to fit, which makes the text tiny.
     `<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">` +
-    `<style>${FONT_CSS}</style>` +
+    // The browser draws form controls, scrollbars and the page's first frame to match; the board's own colors take over from there.
+    `<meta name="color-scheme" content="dark light">` +
+    `<style>${FONT_CSS}${PAGE_CSS}</style>` +
     `<link rel="preload" as="font" type="font/woff2" crossorigin href="${base}fonts/commit-mono-400.woff2">` +
-    `<body data-board-base="${base}" data-board-font="${BOARD_FONT}" style="margin:0;background:#0a0a0a;overflow:hidden;overscroll-behavior:none;touch-action:none;-webkit-text-size-adjust:100%">` +
+    `<body data-board-base="${base}" data-board-font="${BOARD_FONT}" style="margin:0;overflow:hidden;overscroll-behavior:none;touch-action:none;-webkit-text-size-adjust:100%">` +
     `<div id="terminal" style="position:fixed;inset:0"></div>` +
-    `<pre id="result" style="position:fixed;left:8px;bottom:4px;margin:0;color:#888;font:12px ${BOARD_FONT},monospace">loading</pre>` +
+    `<pre id="result" style="position:fixed;left:8px;bottom:4px;margin:0;color:var(--board-muted);font:12px ${BOARD_FONT},monospace">loading</pre>` +
     `<script type="module" src="${base}bundle.js"></script>`
   )
 }

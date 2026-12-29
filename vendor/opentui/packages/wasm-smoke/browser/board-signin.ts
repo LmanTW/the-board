@@ -72,14 +72,16 @@ export async function submitPassword(password: string, send: Fetch = fetch): Pro
 }
 
 const STYLE = `
-  .board-signin{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#0a0a0a;color:#eeeeee;font:14px/1.4 ui-monospace,Menlo,Consolas,monospace;z-index:10}
-  .board-signin form{width:min(92vw,360px);border:1px solid #484848;border-radius:8px;padding:22px;background:#141414}
-  .board-signin h1{margin:0 0 4px;font-size:16px;color:#fab283}
-  .board-signin p{margin:0 0 14px;color:#808080;font-size:12px}
-  .board-signin input{box-sizing:border-box;width:100%;padding:9px;background:#0a0a0a;color:#eeeeee;border:1px solid #484848;border-radius:4px;font:inherit}
-  .board-signin input:focus{outline:none;border-color:#fab283}
-  .board-signin button{margin-top:14px;width:100%;padding:9px;background:#fab283;color:#0a0a0a;border:0;border-radius:4px;font:inherit;cursor:pointer}
-  .board-signin .error{margin:12px 0 0;color:#e06c75;font-size:12px}
+  :root{--bs-bg:#0a0a0a;--bs-text:#eeeeee;--bs-panel:#141414;--bs-border:#484848;--bs-muted:#808080;--bs-accent:#fab283;--bs-on-accent:#0a0a0a;--bs-error:#e06c75}
+  @media (prefers-color-scheme:light){:root{--bs-bg:#fafafa;--bs-text:#1a1a1a;--bs-panel:#ffffff;--bs-border:#b0b0b0;--bs-muted:#6b6b6b;--bs-accent:#b45309;--bs-on-accent:#ffffff;--bs-error:#c62828}}
+  .board-signin{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:var(--bs-bg);color:var(--bs-text);font:14px/1.4 ui-monospace,Menlo,Consolas,monospace;z-index:10}
+  .board-signin form{width:min(92vw,360px);border:1px solid var(--bs-border);border-radius:8px;padding:22px;background:var(--bs-panel)}
+  .board-signin h1{margin:0 0 4px;font-size:16px;color:var(--bs-accent)}
+  .board-signin p{margin:0 0 14px;color:var(--bs-muted);font-size:12px}
+  .board-signin input{box-sizing:border-box;width:100%;padding:9px;background:var(--bs-bg);color:var(--bs-text);border:1px solid var(--bs-border);border-radius:4px;font:inherit}
+  .board-signin input:focus{outline:none;border-color:var(--bs-accent)}
+  .board-signin button{margin-top:14px;width:100%;padding:9px;background:var(--bs-accent);color:var(--bs-on-accent);border:0;border-radius:4px;font:inherit;cursor:pointer}
+  .board-signin .error{margin:12px 0 0;color:var(--bs-error);font-size:12px}
 `
 
 /** Shows the password form over the page until the password is accepted. */

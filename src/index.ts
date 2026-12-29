@@ -71,7 +71,11 @@ export default Plugin.define({
           tasks: allTasks.map((t) => ({ ...t, agent: t.archived ? null : (t.sessionID && named[t.sessionID]) || null })),
           questions: await questions.list(),
           agents: buildAgents({ names: named, tasks: allTasks, entries, times, running: runningJobs(queueSnapshot.jobs), now: Date.now() }),
-          queue: queueSnapshot,
+          queue: {
+            ...queueSnapshot,
+            jobs: queueSnapshot.jobs.map((j) => ({ ...j, agent: named[j.sessionID] || null })),
+            recent: queueSnapshot.recent.map((r) => ({ ...r, agent: (r.sessionID && named[r.sessionID]) || null })),
+          },
         }
       },
       remove: async (input) => {

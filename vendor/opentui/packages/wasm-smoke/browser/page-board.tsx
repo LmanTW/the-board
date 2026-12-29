@@ -3,6 +3,7 @@
 import { init, Terminal } from "ghostty-web"
 import { fitTerminal } from "./fit.ts"
 import { fontSizeFor, isTouchDevice, keepKeyboardDown } from "./touch.ts"
+import { followScheme, hexOf, palettes, type Scheme } from "../../../../../src/web/theme.ts"
 import { patchCellGlyphs } from "./cell-glyphs.ts"
 import { alignRenderer, keepCanvasSizeExact } from "./pixel-grid.ts"
 import { createGhosttyStreams } from "./ghostty-streams.ts"
@@ -33,11 +34,15 @@ try {
   // On a phone the text is larger (a finger and arm's length), and the on-screen keyboard never opens by itself.
   const touchScreen = isTouchDevice()
   const fontSize = fontSizeFor(touchScreen)
-  const terminal = new Terminal({ cols: 90, rows: 32, fontSize, fontFamily, theme: { background: "#0a0a0a", foreground: "#eeeeee" } })
+  // The board follows the browser's light or dark setting, live. The grid's colors come from the same palette as the board's own.
+  const scheme = followScheme()
+  const gridTheme = (s: Scheme) => ({ background: hexOf(palettes[s].background), foreground: hexOf(palettes[s].text.base) })
+  const terminal = new Terminal({ cols: 90, rows: 32, fontSize, fontFamily, theme: gridTheme(scheme.scheme()) })
   terminal.open(document.getElementById("terminal")!)
   // ghostty-web focuses its hidden text field on every touch, which raises the keyboard. inputmode="none" keeps the field
   // focused, so a hardware keyboard still types, and keeps the on-screen one down.
   if (touchScreen) keepKeyboardDown(document.getElementById("terminal")!)
+  document.documentElement.dataset.scheme = scheme.scheme()
   // Fill the window with whole cells and keep doing so as it resizes. ghostty-web's FitAddon reserves room for a
   // scrollbar this page never shows, which left a strip beside the grid; see browser/fit.ts.
   const fit = fitTerminal(terminal as any, document.getElementById("terminal")!)
@@ -124,9 +129,21 @@ try {
       httpApi.setDirectory(initialDirectory)
     }
   }
+  // From here the grid follows the browser's setting live: its own default colors, then a full repaint, since the terminal
+  // only redraws what changed and every cell's color has. OpenTUI redraws the cells it set a color on, because the board reads
+  // its palette when it draws (see theme.ts).
+  scheme.subscribe((s) => {
+    document.documentElement.dataset.scheme = s
+    const grid = (terminal as any).renderer
+    grid?.setTheme(gridTheme(s))
+    grid?.render((terminal as any).wasmTerm, true, (terminal as any).viewportY ?? 0, terminal as any, 1)
+    renderer.requestRender()
+  })
   const web = createWebHost({
     api,
     renderer,
+    theme: scheme.theme,
+    touch: touchScreen,
     directory: live ? initialDirectory : query.get("sample") ? "/home/someone/work/clients/acme-corporation/internal/billing-service" : undefined,
     // The sample page lists a few projects with long paths, so the switcher can be looked at without a server.
     projects: httpApi

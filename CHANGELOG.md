@@ -4,6 +4,13 @@
 
 First public release.
 
+- The web board follows the browser's light or dark setting, live: the board's colors, the page behind it, the scrollbars and
+  the sign-in form all switch when the setting does, without a reload. The light palette keeps every text color at 4.5:1 or
+  more against its page.
+- On a touch screen nothing shows as hovered or selected: a row lights up only after a key moves the selection.
+- Each row of the queue shows the agent that queued the command, before the time and after a dot ("amber · 2m"). On a phone
+  the weight tag goes so the description keeps room and still ends in "…".
+
   The web board works on a phone: the page uses the device's width (it was shrunk from a 980 px layout), text is 16 px on a
   touch screen instead of 13, a tap clicks, a drag scrolls and the scroll carries on after the finger lifts and slows to a
   stop, a touch stops it, the on screen keyboard does not open by itself (the terminal's

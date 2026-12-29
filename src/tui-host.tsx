@@ -173,6 +173,7 @@ export function createTuiHost(context: Context, sessionID: () => string): BoardH
     rows: () => sized.size().height,
     // The whole terminal, as the board always laid itself out in the TUI. The side panel is narrower, and could use the narrow layout.
     columns: () => sized.size().width,
+    touch: () => false,
     Markdown: Markdown(context),
     dispose: () => sized.dispose(),
   }

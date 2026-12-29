@@ -73,6 +73,7 @@ if (process.env.MOBILE) {
   await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 })
   await send("Emulation.setEmitTouchEventsForMouse", { enabled: false })
 }
+if (process.env.SCHEME) await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: process.env.SCHEME }] })
 await send("Page.navigate", { url })
 
 // Optional script: a file of lines "type <text>" | "key <name>" | "wait <ms>" | "eval <js>" run after the page is ready.
@@ -185,6 +186,10 @@ if (scriptPath) {
       }
       pending.push(send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }))
       await Promise.all(pending)
+    } else if (command === "scheme") {
+      // scheme <light|dark|none>: what the browser reports for prefers-color-scheme, as the user's system setting would. The page is already loaded.
+      const value = argument.trim()
+      await send("Emulation.setEmulatedMedia", { features: value === "none" ? [] : [{ name: "prefers-color-scheme", value }] })
     } else if (command === "wait") await Bun.sleep(Number(argument))
     else if (command === "eval") console.log("eval:", JSON.stringify((await send("Runtime.evaluate", { expression: argument, awaitPromise: true })).result?.value))
   }

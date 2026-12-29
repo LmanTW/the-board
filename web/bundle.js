@@ -13861,12 +13861,12 @@ var init_zig = __esm({
       contextEmbeddedTerminalClearSelection(context, terminal) {
         this.contextTerminalCommand(context, terminal, 2);
       }
-      contextEmbeddedTerminalSetTransparentBackground(context, terminal, transparent6) {
+      contextEmbeddedTerminalSetTransparentBackground(context, terminal, transparent7) {
         this.contextTerminalCommand(
           context,
           terminal,
           nativeConstants.OT_EMBEDDED_TERMINAL_SET_TRANSPARENT_BACKGROUND,
-          transparent6 ? 1 : 0
+          transparent7 ? 1 : 0
         );
       }
       contextEmbeddedTerminalSetSelection(context, terminal, start, end) {
@@ -67536,13 +67536,91 @@ var init_touch = __esm({
   }
 });
 
+// ../../../../src/web/theme.ts
+function reactive(current, path4 = []) {
+  const sample = path4.reduce((object, key) => object[key], current());
+  const out = {};
+  for (const key of Object.keys(sample)) {
+    if (sample[key] instanceof RGBA) Object.defineProperty(out, key, { enumerable: true, get: () => [...path4, key].reduce((object, name2) => object[name2], current()) });
+    else out[key] = reactive(current, [...path4, key]);
+  }
+  return out;
+}
+function followScheme(query = browserQuery()) {
+  const [scheme, setScheme] = createSignal(schemeOf(query?.matches ?? false));
+  const listeners = /* @__PURE__ */ new Set();
+  const onChange = (event) => {
+    const next = schemeOf(event.matches);
+    if (next === scheme()) return;
+    setScheme(next);
+    listeners.forEach((listener) => listener(next));
+  };
+  query?.addEventListener("change", onChange);
+  return {
+    scheme,
+    theme: reactive(() => palettes[scheme()]),
+    /** Calls `listener` now with the current scheme, and again on every change. Returns the way to stop. */
+    subscribe(listener) {
+      listeners.add(listener);
+      listener(scheme());
+      return () => void listeners.delete(listener);
+    },
+    dispose: () => query?.removeEventListener("change", onChange)
+  };
+}
+var rgb, transparent5, dark, light, palettes, hexOf, schemeOf, browserQuery;
+var init_theme = __esm({
+  "../../../../src/web/theme.ts"() {
+    "use strict";
+    init_src();
+    init_solid();
+    rgb = (hex) => RGBA.fromHex(hex);
+    transparent5 = RGBA.fromInts(0, 0, 0, 0);
+    dark = {
+      text: { base: rgb("#eeeeee"), muted: rgb("#808080") },
+      selected: { text: rgb("#fab283"), background: transparent5 },
+      background: rgb("#0a0a0a"),
+      raised: { base: rgb("#141414"), high: rgb("#1e1e1e") },
+      focused: { text: rgb("#0a0a0a"), background: rgb("#fab283") },
+      action: rgb("#eeeeee"),
+      info: rgb("#56b6c2"),
+      success: rgb("#7fd88f"),
+      warning: rgb("#f5a742"),
+      error: rgb("#e06c75"),
+      border: rgb("#484848"),
+      scrollbar: { track: rgb("#252527"), thumb: rgb("#9a9ea3") }
+    };
+    light = {
+      text: { base: rgb("#1a1a1a"), muted: rgb("#6b6b6b") },
+      selected: { text: rgb("#b45309"), background: transparent5 },
+      background: rgb("#fafafa"),
+      raised: { base: rgb("#ffffff"), high: rgb("#f0f0f0") },
+      focused: { text: rgb("#ffffff"), background: rgb("#b45309") },
+      action: rgb("#1a1a1a"),
+      info: rgb("#0e7490"),
+      success: rgb("#2f7d32"),
+      warning: rgb("#a16207"),
+      error: rgb("#c62828"),
+      border: rgb("#b0b0b0"),
+      scrollbar: { track: rgb("#e4e4e4"), thumb: rgb("#8a8a8a") }
+    };
+    palettes = { dark, light };
+    hexOf = (color) => `#${color.toInts().slice(0, 3).map((n2) => n2.toString(16).padStart(2, "0")).join("")}`;
+    schemeOf = (prefersLight) => prefersLight ? "light" : "dark";
+    browserQuery = () => {
+      const match = globalThis.matchMedia;
+      return typeof match === "function" ? match.call(globalThis, "(prefers-color-scheme: light)") : void 0;
+    };
+  }
+});
+
 // browser/cell-glyphs.ts
 function isDrawn(codepoint) {
   return codepoint >= 9600 && codepoint <= 9631 || codepoint in LINES || codepoint in ARCS;
 }
 function thickness(weight, dpr) {
-  const light = Math.max(1, Math.round(dpr));
-  return weight >= 2 ? light * 2 : light;
+  const light2 = Math.max(1, Math.round(dpr));
+  return weight >= 2 ? light2 * 2 : light2;
 }
 function glyphFor(codepoint, cell) {
   const { x0, y0, x1, y1, dpr } = cell;
@@ -68161,8 +68239,8 @@ function createStubApi() {
       freeMemoryMb: 9e3,
       memPercent: 24,
       cpuPercent: 17,
-      jobs: [{ id: "q1", command: "zig build wasm", description: "Rebuild wasm", weight: "heavy", cwd: "/", sessionID: "ses_1", state: "running", queuedAt: minutes(2), startedAt: minutes(2), attempts: 1, restored: false, paused: false, peakMb: 600, budgetMb: 4e3 }],
-      recent: [{ id: "q0", description: "Typecheck the board", weight: "light", exitCode: 0, timedOut: false, cancelled: false, ranMs: 3e3, logFile: "", finishedAt: minutes(1), peakMb: 270, overBudget: false }]
+      jobs: [{ id: "q1", command: "zig build wasm", description: "Rebuild wasm", weight: "heavy", cwd: "/", sessionID: "ses_1", state: "running", queuedAt: minutes(2), startedAt: minutes(2), attempts: 1, restored: false, paused: false, peakMb: 600, budgetMb: 4e3, agent: "amber" }],
+      recent: [{ id: "q0", description: "Typecheck the board", weight: "light", exitCode: 0, timedOut: false, cancelled: false, ranMs: 3e3, logFile: "", finishedAt: minutes(1), peakMb: 270, overBudget: false, agent: "amber" }]
     }
   };
   const listeners = /* @__PURE__ */ new Set();
@@ -68452,14 +68530,16 @@ var init_board_signin = __esm({
       return `Basic ${btoa(text)}`;
     };
     STYLE = `
-  .board-signin{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#0a0a0a;color:#eeeeee;font:14px/1.4 ui-monospace,Menlo,Consolas,monospace;z-index:10}
-  .board-signin form{width:min(92vw,360px);border:1px solid #484848;border-radius:8px;padding:22px;background:#141414}
-  .board-signin h1{margin:0 0 4px;font-size:16px;color:#fab283}
-  .board-signin p{margin:0 0 14px;color:#808080;font-size:12px}
-  .board-signin input{box-sizing:border-box;width:100%;padding:9px;background:#0a0a0a;color:#eeeeee;border:1px solid #484848;border-radius:4px;font:inherit}
-  .board-signin input:focus{outline:none;border-color:#fab283}
-  .board-signin button{margin-top:14px;width:100%;padding:9px;background:#fab283;color:#0a0a0a;border:0;border-radius:4px;font:inherit;cursor:pointer}
-  .board-signin .error{margin:12px 0 0;color:#e06c75;font-size:12px}
+  :root{--bs-bg:#0a0a0a;--bs-text:#eeeeee;--bs-panel:#141414;--bs-border:#484848;--bs-muted:#808080;--bs-accent:#fab283;--bs-on-accent:#0a0a0a;--bs-error:#e06c75}
+  @media (prefers-color-scheme:light){:root{--bs-bg:#fafafa;--bs-text:#1a1a1a;--bs-panel:#ffffff;--bs-border:#b0b0b0;--bs-muted:#6b6b6b;--bs-accent:#b45309;--bs-on-accent:#ffffff;--bs-error:#c62828}}
+  .board-signin{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:var(--bs-bg);color:var(--bs-text);font:14px/1.4 ui-monospace,Menlo,Consolas,monospace;z-index:10}
+  .board-signin form{width:min(92vw,360px);border:1px solid var(--bs-border);border-radius:8px;padding:22px;background:var(--bs-panel)}
+  .board-signin h1{margin:0 0 4px;font-size:16px;color:var(--bs-accent)}
+  .board-signin p{margin:0 0 14px;color:var(--bs-muted);font-size:12px}
+  .board-signin input{box-sizing:border-box;width:100%;padding:9px;background:var(--bs-bg);color:var(--bs-text);border:1px solid var(--bs-border);border-radius:4px;font:inherit}
+  .board-signin input:focus{outline:none;border-color:var(--bs-accent)}
+  .board-signin button{margin-top:14px;width:100%;padding:9px;background:var(--bs-accent);color:var(--bs-on-accent);border:0;border-radius:4px;font:inherit;cursor:pointer}
+  .board-signin .error{margin:12px 0 0;color:var(--bs-error);font-size:12px}
 `;
   }
 });
@@ -68626,6 +68706,8 @@ function Board(props) {
   const api = host.api;
   const theme = host.theme;
   const narrow = () => host.columns() < 70;
+  const [keyed, setKeyed] = createSignal(false);
+  const lit = (selected) => selected && (!host.touch() || keyed());
   const [snapshot, setSnapshot] = createSignal(emptySnapshot);
   const snapTasks = createMemo(() => snapshot().tasks);
   const snapEntries = createMemo(() => snapshot().entries);
@@ -68663,14 +68745,18 @@ function Board(props) {
     clearInterval(clock);
     clearInterval(ticker);
   });
-  const base = theme.text.base;
-  const border = theme.border;
   const ramp = (urgency) => {
     const [from, to, at] = urgency < 0.5 ? [theme.error, theme.warning, urgency / 0.5] : [theme.warning, theme.success, (urgency - 0.5) / 0.5];
     const mix = (a, b2) => a + (b2 - a) * at;
     return RGBA.fromValues(mix(from.r, to.r), mix(from.g, to.g), mix(from.b, to.b), 1);
   };
   const treeGray = RGBA.fromValues(0.5, 0.5, 0.5, 1);
+  const scrollbar = () => theme.scrollbar ? {
+    trackOptions: {
+      backgroundColor: theme.scrollbar.track,
+      foregroundColor: theme.scrollbar.thumb
+    }
+  } : void 0;
   const color = (tone) => {
     if (tone === "muted" || tone === "neutral") return theme.text.muted;
     if (tone === "success") return theme.success;
@@ -68813,7 +68899,6 @@ function Board(props) {
       setProp(_el$3, "flexShrink", 1);
       setProp(_el$3, "wrapMode", "word");
       setProp(_el$3, "paddingRight", 2);
-      setProp(_el$3, "fg", base);
       insert(_el$3, () => props2.q.question);
       setProp(_el$4, "flexShrink", 0);
       setProp(_el$4, "paddingLeft", 1);
@@ -68843,11 +68928,27 @@ function Board(props) {
           setProp(_el$5, "flexShrink", 0);
           setProp(_el$6, "wrapMode", "word");
           insert(_el$6, body);
-          effect((_$p) => setProp(_el$6, "fg", color("muted"), _$p));
+          effect((_p$) => {
+            var _v$ = scrollbar(), _v$2 = color("muted");
+            _v$ !== _p$.e && (_p$.e = setProp(_el$5, "scrollbarOptions", _v$, _p$.e));
+            _v$2 !== _p$.t && (_p$.t = setProp(_el$6, "fg", _v$2, _p$.t));
+            return _p$;
+          }, {
+            e: void 0,
+            t: void 0
+          });
           return _el$5;
         }
       }), null);
-      effect((_$p) => setProp(_el$4, "fg", color("muted"), _$p));
+      effect((_p$) => {
+        var _v$3 = theme.text.base, _v$4 = color("muted");
+        _v$3 !== _p$.e && (_p$.e = setProp(_el$3, "fg", _v$3, _p$.e));
+        _v$4 !== _p$.t && (_p$.t = setProp(_el$4, "fg", _v$4, _p$.t));
+        return _p$;
+      }, {
+        e: void 0,
+        t: void 0
+      });
       return _el$;
     })();
   };
@@ -68880,7 +68981,6 @@ function Board(props) {
       insertNode(_el$10, _el$11);
       setProp(_el$10, "border", true);
       setProp(_el$10, "borderStyle", "rounded");
-      setProp(_el$10, "borderColor", border);
       setProp(_el$10, "paddingLeft", 1);
       setProp(_el$10, "paddingRight", 1);
       setProp(_el$10, "flexShrink", 0);
@@ -68888,7 +68988,21 @@ function Board(props) {
       setProp(_el$11, "placeholder", placeholder);
       setProp(_el$11, "onInput", (value) => typed = value);
       setProp(_el$11, "onSubmit", (value) => finish(value ?? typed));
-      effect((_$p) => setProp(_el$1, "fg", theme.info, _$p));
+      effect((_p$) => {
+        var _v$5 = theme.info, _v$6 = theme.border, _v$7 = theme.text.base, _v$8 = theme.text.base, _v$9 = theme.text.muted;
+        _v$5 !== _p$.e && (_p$.e = setProp(_el$1, "fg", _v$5, _p$.e));
+        _v$6 !== _p$.t && (_p$.t = setProp(_el$10, "borderColor", _v$6, _p$.t));
+        _v$7 !== _p$.a && (_p$.a = setProp(_el$11, "textColor", _v$7, _p$.a));
+        _v$8 !== _p$.o && (_p$.o = setProp(_el$11, "focusedTextColor", _v$8, _p$.o));
+        _v$9 !== _p$.i && (_p$.i = setProp(_el$11, "placeholderColor", _v$9, _p$.i));
+        return _p$;
+      }, {
+        e: void 0,
+        t: void 0,
+        a: void 0,
+        o: void 0,
+        i: void 0
+      });
       return _el$9;
     })(), () => finish(void 0), {
       size: "large"
@@ -68962,7 +69076,6 @@ function Board(props) {
         setProp(_el$13, "flexShrink", 0);
         insertNode(_el$14, createTextNode(`You asked:`));
         setProp(_el$16, "wrapMode", "word");
-        setProp(_el$16, "fg", base);
         insert(_el$16, text);
         insertNode(_el$17, _el$18);
         setProp(_el$17, "marginTop", 1);
@@ -69015,19 +69128,22 @@ function Board(props) {
                     return replyText();
                   }
                 }));
+                effect((_$p) => setProp(_el$19, "scrollbarOptions", scrollbar(), _$p));
                 return _el$19;
               }
             });
           }
         }), null);
         effect((_p$) => {
-          var _v$ = theme.info, _v$2 = theme.info;
-          _v$ !== _p$.e && (_p$.e = setProp(_el$14, "fg", _v$, _p$.e));
-          _v$2 !== _p$.t && (_p$.t = setProp(_el$18, "fg", _v$2, _p$.t));
+          var _v$0 = theme.info, _v$1 = theme.text.base, _v$10 = theme.info;
+          _v$0 !== _p$.e && (_p$.e = setProp(_el$14, "fg", _v$0, _p$.e));
+          _v$1 !== _p$.t && (_p$.t = setProp(_el$16, "fg", _v$1, _p$.t));
+          _v$10 !== _p$.a && (_p$.a = setProp(_el$18, "fg", _v$10, _p$.a));
           return _p$;
         }, {
           e: void 0,
-          t: void 0
+          t: void 0,
+          a: void 0
         });
         return _el$12;
       })();
@@ -69105,8 +69221,8 @@ function Board(props) {
           resolve3(value);
         };
         const [cursor, setCursor] = createSignal(Math.max(0, items.findIndex((item) => item.recommended)));
-        const tint = (position) => cursor() === position ? theme.selected.text : base;
-        const move = (delta) => setCursor((i) => (i + delta + items.length) % items.length);
+        const tint = (position) => lit(cursor() === position) ? theme.selected.text : theme.text.base;
+        const move = (delta) => (setKeyed(true), setCursor((i) => (i + delta + items.length) % items.length));
         let optionScroll;
         setDialogKeys({
           up: () => move(-1),
@@ -69180,12 +69296,12 @@ function Board(props) {
                   }
                 }), null);
                 effect((_p$) => {
-                  var _v$3 = `question-option-${index()}`, _v$4 = item.hint && index() < items.length - 1 ? 1 : 0, _v$5 = cursor() === index() ? theme.selected.background : void 0, _v$6 = tint(index()), _v$7 = tint(index());
-                  _v$3 !== _p$.e && (_p$.e = setProp(_el$26, "id", _v$3, _p$.e));
-                  _v$4 !== _p$.t && (_p$.t = setProp(_el$26, "marginBottom", _v$4, _p$.t));
-                  _v$5 !== _p$.a && (_p$.a = setProp(_el$26, "backgroundColor", _v$5, _p$.a));
-                  _v$6 !== _p$.o && (_p$.o = setProp(_el$28, "fg", _v$6, _p$.o));
-                  _v$7 !== _p$.i && (_p$.i = setProp(_el$29, "fg", _v$7, _p$.i));
+                  var _v$11 = `question-option-${index()}`, _v$12 = item.hint && index() < items.length - 1 ? 1 : 0, _v$13 = lit(cursor() === index()) ? theme.selected.background : void 0, _v$14 = tint(index()), _v$15 = tint(index());
+                  _v$11 !== _p$.e && (_p$.e = setProp(_el$26, "id", _v$11, _p$.e));
+                  _v$12 !== _p$.t && (_p$.t = setProp(_el$26, "marginBottom", _v$12, _p$.t));
+                  _v$13 !== _p$.a && (_p$.a = setProp(_el$26, "backgroundColor", _v$13, _p$.a));
+                  _v$14 !== _p$.o && (_p$.o = setProp(_el$28, "fg", _v$14, _p$.o));
+                  _v$15 !== _p$.i && (_p$.i = setProp(_el$29, "fg", _v$15, _p$.i));
                   return _p$;
                 }, {
                   e: void 0,
@@ -69197,6 +69313,7 @@ function Board(props) {
                 return _el$26;
               })()
             }), null);
+            effect((_$p) => setProp(_el$24, "scrollbarOptions", scrollbar(), _$p));
             return _el$23;
           })();
         }, () => finish(void 0), {
@@ -69246,6 +69363,7 @@ function Board(props) {
   const moveSelection = (delta) => {
     const list = pending();
     if (list.length === 0) return;
+    setKeyed(true);
     setSelectedId(list[(selectedIndex() + delta + list.length) % list.length].id);
   };
   const onQuestions = () => tab() === "questions" && !busy() && pending().length > 0;
@@ -69259,6 +69377,7 @@ function Board(props) {
     const rows = roadmapRows();
     if (rows.length === 0) return;
     const next = (roadmapIndex() + delta + rows.length) % rows.length;
+    setKeyed(true);
     setSelectedTask(rows[next].task.id);
     const scroll = mainScroll;
     const top = scroll?.scrollTop ?? 0;
@@ -69287,6 +69406,7 @@ function Board(props) {
     const list = prList();
     if (list.length === 0) return;
     const next = (prIndex() + delta + list.length) % list.length;
+    setKeyed(true);
     setSelectedPr(list[next].url);
     queueMicrotask(() => mainScroll?.scrollChildIntoView?.(`pr-row-${next}`));
   };
@@ -69457,6 +69577,7 @@ function Board(props) {
     const list = agents();
     if (list.length === 0) return;
     const next = (agentIndex() + delta + list.length) % list.length;
+    setKeyed(true);
     setHoverItem(void 0);
     setSelectedAgent(list[next].sessionID);
     queueMicrotask(() => mainScroll?.scrollChildIntoView?.(`agent-row-${next}`));
@@ -69488,11 +69609,18 @@ function Board(props) {
         insertNode(_el$35, _el$36);
         setProp(_el$35, "border", true);
         setProp(_el$35, "borderStyle", "rounded");
-        setProp(_el$35, "borderColor", border);
         setProp(_el$35, "paddingLeft", 1);
         setProp(_el$35, "paddingRight", 1);
         insertNode(_el$36, createTextNode(`No agent is active.`));
-        effect((_$p) => setProp(_el$36, "fg", color("muted"), _$p));
+        effect((_p$) => {
+          var _v$16 = theme.border, _v$17 = color("muted");
+          _v$16 !== _p$.e && (_p$.e = setProp(_el$35, "borderColor", _v$16, _p$.e));
+          _v$17 !== _p$.t && (_p$.t = setProp(_el$36, "fg", _v$17, _p$.t));
+          return _p$;
+        }, {
+          e: void 0,
+          t: void 0
+        });
         return _el$35;
       }
     }), null);
@@ -69501,7 +69629,7 @@ function Board(props) {
         return agents();
       },
       children: (agent, index) => {
-        const selected = () => agentIndex() === index();
+        const selected = () => lit(agentIndex() === index());
         const seen = () => lastSeen(agent, now2());
         return (() => {
           var _el$38 = createElement("box");
@@ -69534,7 +69662,6 @@ function Board(props) {
               var _el$41 = createElement("box");
               setProp(_el$41, "border", true);
               setProp(_el$41, "borderStyle", "rounded");
-              setProp(_el$41, "borderColor", border);
               setProp(_el$41, "flexDirection", "column");
               setProp(_el$41, "paddingLeft", 1);
               setProp(_el$41, "paddingRight", 1);
@@ -69545,7 +69672,7 @@ function Board(props) {
                 children: (item) => {
                   const label = () => snapStates().find((s) => s.id === item.state);
                   const key = `pr:${item.url}`;
-                  const hot = () => hoverItem() === key;
+                  const hot = () => hoverItem() === key && !host.touch();
                   return (() => {
                     var _el$43 = createElement("box"), _el$44 = createElement("text"), _el$45 = createElement("text");
                     insertNode(_el$43, _el$44);
@@ -69570,11 +69697,11 @@ function Board(props) {
                     setProp(_el$45, "flexShrink", 0);
                     insert(_el$45, () => `${narrow() ? "" : " "}(${label()?.label ?? item.state})`);
                     effect((_p$) => {
-                      var _v$1 = narrow() ? "column" : "row", _v$10 = hot() ? theme.selected.background : void 0, _v$11 = hot() ? theme.selected.text : base, _v$12 = ramp(label()?.urgency ?? 1);
-                      _v$1 !== _p$.e && (_p$.e = setProp(_el$43, "flexDirection", _v$1, _p$.e));
-                      _v$10 !== _p$.t && (_p$.t = setProp(_el$43, "backgroundColor", _v$10, _p$.t));
-                      _v$11 !== _p$.a && (_p$.a = setProp(_el$44, "fg", _v$11, _p$.a));
-                      _v$12 !== _p$.o && (_p$.o = setProp(_el$45, "fg", _v$12, _p$.o));
+                      var _v$25 = narrow() ? "column" : "row", _v$26 = hot() ? theme.selected.background : void 0, _v$27 = hot() ? theme.selected.text : theme.text.base, _v$28 = ramp(label()?.urgency ?? 1);
+                      _v$25 !== _p$.e && (_p$.e = setProp(_el$43, "flexDirection", _v$25, _p$.e));
+                      _v$26 !== _p$.t && (_p$.t = setProp(_el$43, "backgroundColor", _v$26, _p$.t));
+                      _v$27 !== _p$.a && (_p$.a = setProp(_el$44, "fg", _v$27, _p$.a));
+                      _v$28 !== _p$.o && (_p$.o = setProp(_el$45, "fg", _v$28, _p$.o));
                       return _p$;
                     }, {
                       e: void 0,
@@ -69586,7 +69713,15 @@ function Board(props) {
                   })();
                 }
               }));
-              effect((_$p) => setProp(_el$41, "bottomTitle", ` PRs (${agent.prs.length}) `, _$p));
+              effect((_p$) => {
+                var _v$18 = theme.border, _v$19 = ` PRs (${agent.prs.length}) `;
+                _v$18 !== _p$.e && (_p$.e = setProp(_el$41, "borderColor", _v$18, _p$.e));
+                _v$19 !== _p$.t && (_p$.t = setProp(_el$41, "bottomTitle", _v$19, _p$.t));
+                return _p$;
+              }, {
+                e: void 0,
+                t: void 0
+              });
               return _el$41;
             }
           }), null);
@@ -69598,7 +69733,6 @@ function Board(props) {
               var _el$42 = createElement("box");
               setProp(_el$42, "border", true);
               setProp(_el$42, "borderStyle", "rounded");
-              setProp(_el$42, "borderColor", border);
               setProp(_el$42, "flexDirection", "column");
               setProp(_el$42, "paddingLeft", 1);
               setProp(_el$42, "paddingRight", 1);
@@ -69609,7 +69743,7 @@ function Board(props) {
                 children: (item) => {
                   const status2 = () => TASK_STATUSES.find((s) => s.id === item.status);
                   const key = `task:${item.id}`;
-                  const hot = () => hoverItem() === key;
+                  const hot = () => hoverItem() === key && !host.touch();
                   return (() => {
                     var _el$46 = createElement("box"), _el$47 = createElement("text"), _el$48 = createElement("text");
                     insertNode(_el$46, _el$47);
@@ -69630,11 +69764,11 @@ function Board(props) {
                     setProp(_el$48, "flexShrink", 0);
                     insert(_el$48, () => `${narrow() ? "" : " "}(${status2()?.label ?? item.status})`);
                     effect((_p$) => {
-                      var _v$13 = narrow() ? "column" : "row", _v$14 = hot() ? theme.selected.background : void 0, _v$15 = hot() ? theme.selected.text : base, _v$16 = ramp(status2()?.urgency ?? 1);
-                      _v$13 !== _p$.e && (_p$.e = setProp(_el$46, "flexDirection", _v$13, _p$.e));
-                      _v$14 !== _p$.t && (_p$.t = setProp(_el$46, "backgroundColor", _v$14, _p$.t));
-                      _v$15 !== _p$.a && (_p$.a = setProp(_el$47, "fg", _v$15, _p$.a));
-                      _v$16 !== _p$.o && (_p$.o = setProp(_el$48, "fg", _v$16, _p$.o));
+                      var _v$29 = narrow() ? "column" : "row", _v$30 = hot() ? theme.selected.background : void 0, _v$31 = hot() ? theme.selected.text : theme.text.base, _v$32 = ramp(status2()?.urgency ?? 1);
+                      _v$29 !== _p$.e && (_p$.e = setProp(_el$46, "flexDirection", _v$29, _p$.e));
+                      _v$30 !== _p$.t && (_p$.t = setProp(_el$46, "backgroundColor", _v$30, _p$.t));
+                      _v$31 !== _p$.a && (_p$.a = setProp(_el$47, "fg", _v$31, _p$.a));
+                      _v$32 !== _p$.o && (_p$.o = setProp(_el$48, "fg", _v$32, _p$.o));
                       return _p$;
                     }, {
                       e: void 0,
@@ -69646,15 +69780,23 @@ function Board(props) {
                   })();
                 }
               }));
-              effect((_$p) => setProp(_el$42, "bottomTitle", ` Tasks (${agent.tasks.length}) `, _$p));
+              effect((_p$) => {
+                var _v$20 = theme.border, _v$21 = ` Tasks (${agent.tasks.length}) `;
+                _v$20 !== _p$.e && (_p$.e = setProp(_el$42, "borderColor", _v$20, _p$.e));
+                _v$21 !== _p$.t && (_p$.t = setProp(_el$42, "bottomTitle", _v$21, _p$.t));
+                return _p$;
+              }, {
+                e: void 0,
+                t: void 0
+              });
               return _el$42;
             }
           }), null);
           effect((_p$) => {
-            var _v$8 = `agent-row-${index()}`, _v$9 = selected() ? color("warning") : isActive(agent) ? color("success") : border, _v$0 = ` ${clip(agent.name, 14)} \xB7 ${seen()} `;
-            _v$8 !== _p$.e && (_p$.e = setProp(_el$38, "id", _v$8, _p$.e));
-            _v$9 !== _p$.t && (_p$.t = setProp(_el$38, "borderColor", _v$9, _p$.t));
-            _v$0 !== _p$.a && (_p$.a = setProp(_el$38, "title", _v$0, _p$.a));
+            var _v$22 = `agent-row-${index()}`, _v$23 = selected() ? color("warning") : isActive(agent) ? color("success") : theme.border, _v$24 = ` ${clip(agent.name, 14)} \xB7 ${seen()} `;
+            _v$22 !== _p$.e && (_p$.e = setProp(_el$38, "id", _v$22, _p$.e));
+            _v$23 !== _p$.t && (_p$.t = setProp(_el$38, "borderColor", _v$23, _p$.t));
+            _v$24 !== _p$.a && (_p$.a = setProp(_el$38, "title", _v$24, _p$.a));
             return _p$;
           }, {
             e: void 0,
@@ -69681,7 +69823,6 @@ function Board(props) {
       setProp(_el$49, "flexDirection", "row");
       setProp(_el$49, "border", ["bottom"]);
       setProp(_el$49, "borderStyle", "single");
-      setProp(_el$49, "borderColor", border);
       setProp(_el$49, "flexShrink", 0);
       insert(_el$49, createComponent2(For, {
         each: TABS,
@@ -69713,10 +69854,10 @@ function Board(props) {
             insertNode(_el$57, createTextNode(`  ]`));
             setProp(_el$57, "wrapMode", "none");
             effect((_p$) => {
-              var _v$19 = narrow() ? 1 : 0, _v$20 = active() ? theme.action : color("muted"), _v$21 = active() ? theme.action : color("muted");
-              _v$19 !== _p$.e && (_p$.e = setProp(_el$54, "marginRight", _v$19, _p$.e));
-              _v$20 !== _p$.t && (_p$.t = setProp(_el$55, "fg", _v$20, _p$.t));
-              _v$21 !== _p$.a && (_p$.a = setProp(_el$57, "fg", _v$21, _p$.a));
+              var _v$36 = narrow() ? 1 : 0, _v$37 = active() ? theme.action : color("muted"), _v$38 = active() ? theme.action : color("muted");
+              _v$36 !== _p$.e && (_p$.e = setProp(_el$54, "marginRight", _v$36, _p$.e));
+              _v$37 !== _p$.t && (_p$.t = setProp(_el$55, "fg", _v$37, _p$.t));
+              _v$38 !== _p$.a && (_p$.a = setProp(_el$57, "fg", _v$38, _p$.a));
               return _p$;
             }, {
               e: void 0,
@@ -69748,13 +69889,15 @@ function Board(props) {
         }
       }), null);
       effect((_p$) => {
-        var _v$17 = narrow() ? "wrap" : "no-wrap", _v$18 = narrow() ? 0 : 1;
-        _v$17 !== _p$.e && (_p$.e = setProp(_el$49, "flexWrap", _v$17, _p$.e));
-        _v$18 !== _p$.t && (_p$.t = setProp(_el$49, "gap", _v$18, _p$.t));
+        var _v$33 = narrow() ? "wrap" : "no-wrap", _v$34 = narrow() ? 0 : 1, _v$35 = theme.border;
+        _v$33 !== _p$.e && (_p$.e = setProp(_el$49, "flexWrap", _v$33, _p$.e));
+        _v$34 !== _p$.t && (_p$.t = setProp(_el$49, "gap", _v$34, _p$.t));
+        _v$35 !== _p$.a && (_p$.a = setProp(_el$49, "borderColor", _v$35, _p$.a));
         return _p$;
       }, {
         e: void 0,
-        t: void 0
+        t: void 0,
+        a: void 0
       });
       return _el$49;
     })();
@@ -69772,11 +69915,18 @@ function Board(props) {
         insertNode(_el$60, _el$61);
         setProp(_el$60, "border", true);
         setProp(_el$60, "borderStyle", "rounded");
-        setProp(_el$60, "borderColor", border);
         setProp(_el$60, "paddingLeft", 1);
         setProp(_el$60, "paddingRight", 1);
         insertNode(_el$61, createTextNode(`No active PR.`));
-        effect((_$p) => setProp(_el$61, "fg", color("muted"), _$p));
+        effect((_p$) => {
+          var _v$39 = theme.border, _v$40 = color("muted");
+          _v$39 !== _p$.e && (_p$.e = setProp(_el$60, "borderColor", _v$39, _p$.e));
+          _v$40 !== _p$.t && (_p$.t = setProp(_el$61, "fg", _v$40, _p$.t));
+          return _p$;
+        }, {
+          e: void 0,
+          t: void 0
+        });
         return _el$60;
       }
     }), null);
@@ -69799,8 +69949,8 @@ function Board(props) {
             const prefix = () => entry.pr ? `#${entry.pr} ` : "";
             const agoText = () => `${entry.agent ? `${entry.agent} \xB7 ` : ""}${age(entry.updatedAt)} ago`;
             const titleMax = () => prsWidth() > 0 ? Math.max(8, prsWidth() - prefix().length - agoText().length - 2) : 60;
-            const selected = () => prList()[prIndex()]?.url === entry.url;
-            const fg2 = () => selected() ? theme.selected.text : base;
+            const selected = () => lit(prList()[prIndex()]?.url === entry.url);
+            const fg2 = () => selected() ? theme.selected.text : theme.text.base;
             return (() => {
               var _el$64 = createElement("box"), _el$66 = createElement("box"), _el$67 = createElement("text"), _el$68 = createElement("text");
               insertNode(_el$64, _el$66);
@@ -69815,7 +69965,7 @@ function Board(props) {
                   var _el$65 = createElement("box");
                   setProp(_el$65, "border", ["top"]);
                   setProp(_el$65, "borderStyle", "single");
-                  setProp(_el$65, "borderColor", border);
+                  effect((_$p) => setProp(_el$65, "borderColor", theme.border, _$p));
                   return _el$65;
                 }
               }), _el$66);
@@ -69847,11 +69997,11 @@ function Board(props) {
                 }
               }), null);
               effect((_p$) => {
-                var _v$24 = `pr-row-${prList().findIndex((item) => item.url === entry.url)}`, _v$25 = selected() ? theme.selected.background : void 0, _v$26 = fg2(), _v$27 = selected() ? theme.selected.text : color("muted");
-                _v$24 !== _p$.e && (_p$.e = setProp(_el$64, "id", _v$24, _p$.e));
-                _v$25 !== _p$.t && (_p$.t = setProp(_el$66, "backgroundColor", _v$25, _p$.t));
-                _v$26 !== _p$.a && (_p$.a = setProp(_el$67, "fg", _v$26, _p$.a));
-                _v$27 !== _p$.o && (_p$.o = setProp(_el$68, "fg", _v$27, _p$.o));
+                var _v$43 = `pr-row-${prList().findIndex((item) => item.url === entry.url)}`, _v$44 = selected() ? theme.selected.background : void 0, _v$45 = fg2(), _v$46 = selected() ? theme.selected.text : color("muted");
+                _v$43 !== _p$.e && (_p$.e = setProp(_el$64, "id", _v$43, _p$.e));
+                _v$44 !== _p$.t && (_p$.t = setProp(_el$66, "backgroundColor", _v$44, _p$.t));
+                _v$45 !== _p$.a && (_p$.a = setProp(_el$67, "fg", _v$45, _p$.a));
+                _v$46 !== _p$.o && (_p$.o = setProp(_el$68, "fg", _v$46, _p$.o));
                 return _p$;
               }, {
                 e: void 0,
@@ -69864,9 +70014,9 @@ function Board(props) {
           }
         }));
         effect((_p$) => {
-          var _v$22 = ramp(group.state.urgency), _v$23 = ` ${group.state.label} (${group.entries.length}) `;
-          _v$22 !== _p$.e && (_p$.e = setProp(_el$63, "borderColor", _v$22, _p$.e));
-          _v$23 !== _p$.t && (_p$.t = setProp(_el$63, "title", _v$23, _p$.t));
+          var _v$41 = ramp(group.state.urgency), _v$42 = ` ${group.state.label} (${group.entries.length}) `;
+          _v$41 !== _p$.e && (_p$.e = setProp(_el$63, "borderColor", _v$41, _p$.e));
+          _v$42 !== _p$.t && (_p$.t = setProp(_el$63, "title", _v$42, _p$.t));
           return _p$;
         }, {
           e: void 0,
@@ -69889,11 +70039,18 @@ function Board(props) {
         insertNode(_el$71, _el$72);
         setProp(_el$71, "border", true);
         setProp(_el$71, "borderStyle", "rounded");
-        setProp(_el$71, "borderColor", border);
         setProp(_el$71, "paddingLeft", 1);
         setProp(_el$71, "paddingRight", 1);
         insertNode(_el$72, createTextNode(`No active task.`));
-        effect((_$p) => setProp(_el$72, "fg", color("muted"), _$p));
+        effect((_p$) => {
+          var _v$47 = theme.border, _v$48 = color("muted");
+          _v$47 !== _p$.e && (_p$.e = setProp(_el$71, "borderColor", _v$47, _p$.e));
+          _v$48 !== _p$.t && (_p$.t = setProp(_el$72, "fg", _v$48, _p$.t));
+          return _p$;
+        }, {
+          e: void 0,
+          t: void 0
+        });
         return _el$71;
       }
     }), null);
@@ -69903,8 +70060,8 @@ function Board(props) {
       },
       children: (row) => {
         const status2 = () => TASK_STATUSES.find((s) => s.id === row.task.status);
-        const selected = () => roadmapIndex() === roadmapRows().indexOf(row);
-        const fg2 = () => selected() ? theme.selected.text : row.archived ? treeGray : base;
+        const selected = () => lit(roadmapIndex() === roadmapRows().indexOf(row));
+        const fg2 = () => selected() ? theme.selected.text : row.archived ? treeGray : theme.text.base;
         const firstArchived = () => startsArchive(roadmapRows(), roadmapRows().indexOf(row));
         const statusText = () => row.archived ? "" : ` (${status2()?.label ?? row.task.status})`;
         const agentText = () => row.task.agent && !row.archived ? `${row.task.agent}: ` : "";
@@ -69980,11 +70137,11 @@ function Board(props) {
           setProp(_el$81, "flexShrink", 0);
           insert(_el$81, statusText);
           effect((_p$) => {
-            var _v$28 = row.depth === 0 && roadmapRows().indexOf(row) > 0 && !firstArchived() ? 1 : 0, _v$29 = selected() ? theme.selected.background : void 0, _v$30 = fg2(), _v$31 = row.archived ? treeGray : ramp(status2()?.urgency ?? 1);
-            _v$28 !== _p$.e && (_p$.e = setProp(_el$76, "marginTop", _v$28, _p$.e));
-            _v$29 !== _p$.t && (_p$.t = setProp(_el$76, "backgroundColor", _v$29, _p$.t));
-            _v$30 !== _p$.a && (_p$.a = setProp(_el$79, "fg", _v$30, _p$.a));
-            _v$31 !== _p$.o && (_p$.o = setProp(_el$81, "fg", _v$31, _p$.o));
+            var _v$49 = row.depth === 0 && roadmapRows().indexOf(row) > 0 && !firstArchived() ? 1 : 0, _v$50 = selected() ? theme.selected.background : void 0, _v$51 = fg2(), _v$52 = row.archived ? treeGray : ramp(status2()?.urgency ?? 1);
+            _v$49 !== _p$.e && (_p$.e = setProp(_el$76, "marginTop", _v$49, _p$.e));
+            _v$50 !== _p$.t && (_p$.t = setProp(_el$76, "backgroundColor", _v$50, _p$.t));
+            _v$51 !== _p$.a && (_p$.a = setProp(_el$79, "fg", _v$51, _p$.a));
+            _v$52 !== _p$.o && (_p$.o = setProp(_el$81, "fg", _v$52, _p$.o));
             return _p$;
           }, {
             e: void 0,
@@ -70011,11 +70168,18 @@ function Board(props) {
         insertNode(_el$83, _el$84);
         setProp(_el$83, "border", true);
         setProp(_el$83, "borderStyle", "rounded");
-        setProp(_el$83, "borderColor", border);
         setProp(_el$83, "paddingLeft", 1);
         setProp(_el$83, "paddingRight", 1);
         insertNode(_el$84, createTextNode(`No agent is waiting for you.`));
-        effect((_$p) => setProp(_el$84, "fg", color("muted"), _$p));
+        effect((_p$) => {
+          var _v$53 = theme.border, _v$54 = color("muted");
+          _v$53 !== _p$.e && (_p$.e = setProp(_el$83, "borderColor", _v$53, _p$.e));
+          _v$54 !== _p$.t && (_p$.t = setProp(_el$84, "fg", _v$54, _p$.t));
+          return _p$;
+        }, {
+          e: void 0,
+          t: void 0
+        });
         return _el$83;
       }
     }), null);
@@ -70040,19 +70204,19 @@ function Board(props) {
           get children() {
             var _el$87 = createElement("text");
             setProp(_el$87, "wrapMode", "word");
-            setProp(_el$87, "fg", base);
             setProp(_el$87, "marginBottom", 1);
             insert(_el$87, () => q2.question);
+            effect((_$p) => setProp(_el$87, "fg", theme.text.base, _$p));
             return _el$87;
           }
         }), _el$88);
         setProp(_el$88, "wrapMode", "word");
         insert(_el$88, () => q2.context.trim() || "No description.");
         effect((_p$) => {
-          var _v$32 = index() === selectedIndex() ? color("warning") : color("muted"), _v$33 = narrow() ? ` ${age(q2.askedAt)} ago ` : ` ${clip(q2.question, 70)} \xB7 ${age(q2.askedAt)} ago `, _v$34 = color("muted");
-          _v$32 !== _p$.e && (_p$.e = setProp(_el$86, "borderColor", _v$32, _p$.e));
-          _v$33 !== _p$.t && (_p$.t = setProp(_el$86, "title", _v$33, _p$.t));
-          _v$34 !== _p$.a && (_p$.a = setProp(_el$88, "fg", _v$34, _p$.a));
+          var _v$55 = lit(index() === selectedIndex()) ? color("warning") : color("muted"), _v$56 = narrow() ? ` ${age(q2.askedAt)} ago ` : ` ${clip(q2.question, 70)} \xB7 ${age(q2.askedAt)} ago `, _v$57 = color("muted");
+          _v$55 !== _p$.e && (_p$.e = setProp(_el$86, "borderColor", _v$55, _p$.e));
+          _v$56 !== _p$.t && (_p$.t = setProp(_el$86, "title", _v$56, _p$.t));
+          _v$57 !== _p$.a && (_p$.a = setProp(_el$88, "fg", _v$57, _p$.a));
           return _p$;
         }, {
           e: void 0,
@@ -70067,9 +70231,12 @@ function Board(props) {
   const Queue = () => {
     const q2 = () => snapQueue();
     const [hovered, setHovered] = createSignal();
-    const hover = (id) => hovered() === id ? theme.selected.background : void 0;
+    const hover = (id) => hovered() === id && !host.touch() ? theme.selected.background : void 0;
     const open2 = (id, description, sessionID) => openSession(sessionID ?? null, `"${description}" (${id})`, "It was queued before sessions were recorded.");
     const running = () => q2().jobs.filter((job) => job.state === "running").length;
+    const tag = (weight) => narrow() ? "" : `[${weight}] `;
+    const room = (prefix, right) => narrow() ? Math.max(4, host.columns() - 8 - prefix.length - right.length) : 60;
+    const who = (agent) => agent ? `${agent} \xB7 ` : "";
     return (() => {
       var _el$89 = createElement("box"), _el$90 = createElement("scrollbox"), _el$91 = createElement("box");
       insertNode(_el$89, _el$90);
@@ -70108,9 +70275,9 @@ function Board(props) {
         children: (r2) => {
           const failed = r2.timedOut || r2.cancelled || r2.exitCode !== 0;
           return (() => {
-            var _el$94 = createElement("box"), _el$95 = createElement("text"), _el$96 = createTextNode(` [`), _el$97 = createTextNode(`] `), _el$98 = createElement("text"), _el$99 = createTextNode(` ago`);
+            var _el$94 = createElement("box"), _el$95 = createElement("text"), _el$96 = createTextNode(` `), _el$97 = createElement("text"), _el$98 = createTextNode(` ago`);
             insertNode(_el$94, _el$95);
-            insertNode(_el$94, _el$98);
+            insertNode(_el$94, _el$97);
             setProp(_el$94, "flexDirection", "row");
             setProp(_el$94, "justifyContent", "space-between");
             setProp(_el$94, "gap", 2);
@@ -70118,25 +70285,25 @@ function Board(props) {
             setProp(_el$94, "onMouseOut", () => setHovered(void 0));
             setProp(_el$94, "onMouseUp", () => open2(r2.id, r2.description, r2.sessionID));
             insertNode(_el$95, _el$96);
-            insertNode(_el$95, _el$97);
             setProp(_el$95, "flexGrow", 1);
             setProp(_el$95, "flexShrink", 1);
             setProp(_el$95, "wrapMode", "none");
             insert(_el$95, failed ? "\u2717" : "\u2713", _el$96);
-            insert(_el$95, () => r2.weight, _el$97);
-            insert(_el$95, () => clip(r2.description, 60), null);
+            insert(_el$95, () => tag(r2.weight), null);
+            insert(_el$95, () => clip(r2.description, room(`\u2713 ${tag(r2.weight)}`, `${who(r2.agent)}${age(r2.finishedAt)} ago`)), null);
             insert(_el$95, (() => {
               var _c$3 = memo2(() => !!r2.overBudget);
               return () => _c$3() ? ` \xB7 over budget (${r2.peakMb} MB, wrong tier)` : "";
             })(), null);
-            insertNode(_el$98, _el$99);
-            setProp(_el$98, "flexShrink", 0);
-            insert(_el$98, () => age(r2.finishedAt), _el$99);
+            insertNode(_el$97, _el$98);
+            setProp(_el$97, "flexShrink", 0);
+            insert(_el$97, () => who(r2.agent), _el$98);
+            insert(_el$97, () => age(r2.finishedAt), _el$98);
             effect((_p$) => {
-              var _v$38 = hover(r2.id), _v$39 = failed ? color("danger") : color("success"), _v$40 = color("muted");
-              _v$38 !== _p$.e && (_p$.e = setProp(_el$94, "backgroundColor", _v$38, _p$.e));
-              _v$39 !== _p$.t && (_p$.t = setProp(_el$95, "fg", _v$39, _p$.t));
-              _v$40 !== _p$.a && (_p$.a = setProp(_el$98, "fg", _v$40, _p$.a));
+              var _v$62 = hover(r2.id), _v$63 = failed ? color("danger") : color("success"), _v$64 = color("muted");
+              _v$62 !== _p$.e && (_p$.e = setProp(_el$94, "backgroundColor", _v$62, _p$.e));
+              _v$63 !== _p$.t && (_p$.t = setProp(_el$95, "fg", _v$63, _p$.t));
+              _v$64 !== _p$.a && (_p$.a = setProp(_el$97, "fg", _v$64, _p$.a));
               return _p$;
             }, {
               e: void 0,
@@ -70152,67 +70319,69 @@ function Board(props) {
           return q2().jobs.toSorted((a, b2) => Number(a.state === "running") - Number(b2.state === "running"));
         },
         children: (job) => (() => {
-          var _el$100 = createElement("box"), _el$101 = createElement("text"), _el$102 = createTextNode(`\u25B6 [`), _el$103 = createTextNode(`] `), _el$104 = createElement("text");
+          var _el$99 = createElement("box"), _el$100 = createElement("text"), _el$101 = createTextNode(`\u25B6 `), _el$102 = createElement("text");
+          insertNode(_el$99, _el$100);
+          insertNode(_el$99, _el$102);
+          setProp(_el$99, "flexDirection", "row");
+          setProp(_el$99, "justifyContent", "space-between");
+          setProp(_el$99, "gap", 2);
+          setProp(_el$99, "onMouseMove", () => setHovered(job.id));
+          setProp(_el$99, "onMouseOut", () => setHovered(void 0));
+          setProp(_el$99, "onMouseUp", () => open2(job.id, job.description, job.sessionID));
           insertNode(_el$100, _el$101);
-          insertNode(_el$100, _el$104);
-          setProp(_el$100, "flexDirection", "row");
-          setProp(_el$100, "justifyContent", "space-between");
-          setProp(_el$100, "gap", 2);
-          setProp(_el$100, "onMouseMove", () => setHovered(job.id));
-          setProp(_el$100, "onMouseOut", () => setHovered(void 0));
-          setProp(_el$100, "onMouseUp", () => open2(job.id, job.description, job.sessionID));
-          insertNode(_el$101, _el$102);
-          insertNode(_el$101, _el$103);
-          setProp(_el$101, "flexGrow", 1);
-          setProp(_el$101, "flexShrink", 1);
-          setProp(_el$101, "wrapMode", "none");
-          insert(_el$101, () => job.weight, _el$103);
-          insert(_el$101, () => clip(job.description, 60), null);
-          insert(_el$101, (() => {
+          setProp(_el$100, "flexGrow", 1);
+          setProp(_el$100, "flexShrink", 1);
+          setProp(_el$100, "wrapMode", "none");
+          insert(_el$100, () => tag(job.weight), null);
+          insert(_el$100, () => clip(job.description, room(`\u25B6 ${tag(job.weight)}`, `${who(job.agent)}${age(job.startedAt ?? job.queuedAt)}`)), null);
+          insert(_el$100, (() => {
             var _c$4 = memo2(() => !!job.paused);
             return () => _c$4() ? " (paused)" : job.restored ? " (resumed)" : "";
           })(), null);
-          setProp(_el$104, "flexShrink", 0);
-          insert(_el$104, () => age(job.startedAt ?? job.queuedAt));
+          setProp(_el$102, "flexShrink", 0);
+          insert(_el$102, () => who(job.agent), null);
+          insert(_el$102, () => age(job.startedAt ?? job.queuedAt), null);
           effect((_p$) => {
-            var _v$41 = hover(job.id), _v$42 = color("muted"), _v$43 = color("muted");
-            _v$41 !== _p$.e && (_p$.e = setProp(_el$100, "backgroundColor", _v$41, _p$.e));
-            _v$42 !== _p$.t && (_p$.t = setProp(_el$101, "fg", _v$42, _p$.t));
-            _v$43 !== _p$.a && (_p$.a = setProp(_el$104, "fg", _v$43, _p$.a));
+            var _v$65 = hover(job.id), _v$66 = color("muted"), _v$67 = color("muted");
+            _v$65 !== _p$.e && (_p$.e = setProp(_el$99, "backgroundColor", _v$65, _p$.e));
+            _v$66 !== _p$.t && (_p$.t = setProp(_el$100, "fg", _v$66, _p$.t));
+            _v$67 !== _p$.a && (_p$.a = setProp(_el$102, "fg", _v$67, _p$.a));
             return _p$;
           }, {
             e: void 0,
             t: void 0,
             a: void 0
           });
-          return _el$100;
+          return _el$99;
         })()
       }), null);
       effect((_p$) => {
-        var _v$35 = q2().jobs.length ? color("success") : border, _v$36 = ` Queue \xB7 ${running()} running \xB7 ${q2().jobs.length - running()} waiting `, _v$37 = ` CPU ${q2().cpuPercent}% \xB7 RAM ${q2().memPercent}% `;
-        _v$35 !== _p$.e && (_p$.e = setProp(_el$89, "borderColor", _v$35, _p$.e));
-        _v$36 !== _p$.t && (_p$.t = setProp(_el$89, "title", _v$36, _p$.t));
-        _v$37 !== _p$.a && (_p$.a = setProp(_el$89, "bottomTitle", _v$37, _p$.a));
+        var _v$58 = q2().jobs.length ? color("success") : theme.border, _v$59 = ` Queue \xB7 ${running()} running \xB7 ${q2().jobs.length - running()} waiting `, _v$60 = ` CPU ${q2().cpuPercent}% \xB7 RAM ${q2().memPercent}% `, _v$61 = scrollbar();
+        _v$58 !== _p$.e && (_p$.e = setProp(_el$89, "borderColor", _v$58, _p$.e));
+        _v$59 !== _p$.t && (_p$.t = setProp(_el$89, "title", _v$59, _p$.t));
+        _v$60 !== _p$.a && (_p$.a = setProp(_el$89, "bottomTitle", _v$60, _p$.a));
+        _v$61 !== _p$.o && (_p$.o = setProp(_el$90, "scrollbarOptions", _v$61, _p$.o));
         return _p$;
       }, {
         e: void 0,
         t: void 0,
-        a: void 0
+        a: void 0,
+        o: void 0
       });
       return _el$89;
     })();
   };
   return (() => {
-    var _el$105 = createElement("box"), _el$106 = createElement("scrollbox");
-    insertNode(_el$105, _el$106);
-    setProp(_el$105, "flexDirection", "column");
-    setProp(_el$105, "height", "100%");
-    setProp(_el$105, "padding", 1);
-    insert(_el$105, createComponent2(Tabs, {}), _el$106);
-    use((el) => mainScroll = el, _el$106);
-    setProp(_el$106, "flexGrow", 1);
-    setProp(_el$106, "flexShrink", 1);
-    insert(_el$106, createComponent2(Show, {
+    var _el$103 = createElement("box"), _el$104 = createElement("scrollbox");
+    insertNode(_el$103, _el$104);
+    setProp(_el$103, "flexDirection", "column");
+    setProp(_el$103, "height", "100%");
+    setProp(_el$103, "padding", 1);
+    insert(_el$103, createComponent2(Tabs, {}), _el$104);
+    use((el) => mainScroll = el, _el$104);
+    setProp(_el$104, "flexGrow", 1);
+    setProp(_el$104, "flexShrink", 1);
+    insert(_el$104, createComponent2(Show, {
       get when() {
         return tab() === "roadmap";
       },
@@ -70243,8 +70412,9 @@ function Board(props) {
         return createComponent2(Roadmap, {});
       }
     }));
-    insert(_el$105, createComponent2(Queue, {}), null);
-    return _el$105;
+    insert(_el$103, createComponent2(Queue, {}), null);
+    effect((_$p) => setProp(_el$104, "scrollbarOptions", scrollbar(), _$p));
+    return _el$103;
   })();
 }
 var TABS, now2, setNow, age, clip, message;
@@ -70355,12 +70525,14 @@ function createWebHost(options) {
       select(input) {
         return new Promise((resolve3) => {
           const [cursor, setCursor] = createSignal(Math.max(0, input.options.findIndex((option) => !option.disabled)));
+          const [keyed, setKeyed] = createSignal(false);
           const finish = (value) => {
             closeDialog();
             resolve3(value);
           };
           selectKeys = {
             move(delta) {
+              setKeyed(true);
               const count = input.options.length;
               for (let step2 = 1; step2 <= count; step2++) {
                 const next = (cursor() + delta * step2 + count * step2) % count;
@@ -70428,7 +70600,7 @@ function createWebHost(options) {
                     return input.options;
                   },
                   children: (option, index) => {
-                    const active = () => cursor() === index();
+                    const active = () => cursor() === index() && (!options.touch || keyed());
                     const fg2 = () => option.disabled ? theme.text.muted : active() ? theme.focused.text : option.current ? theme.selected.text : theme.text.base;
                     return (() => {
                       var _el$8 = createElement("box"), _el$9 = createElement("box"), _el$10 = createElement("box"), _el$11 = createElement("text");
@@ -70494,7 +70666,7 @@ function createWebHost(options) {
                         }
                       }), null);
                       effect((_p$) => {
-                        var _v$9 = `select-option-${index()}`, _v$0 = option.current ? 1 : narrow() ? 1 : 3, _v$1 = narrow() ? 1 : 3, _v$10 = active() ? theme.focused.background : transparent5, _v$11 = fg2();
+                        var _v$9 = `select-option-${index()}`, _v$0 = option.current ? 1 : narrow() ? 1 : 3, _v$1 = narrow() ? 1 : 3, _v$10 = active() ? theme.focused.background : transparent6, _v$11 = fg2();
                         _v$9 !== _p$.e && (_p$.e = setProp(_el$8, "id", _v$9, _p$.e));
                         _v$0 !== _p$.t && (_p$.t = setProp(_el$9, "paddingLeft", _v$0, _p$.t));
                         _v$1 !== _p$.a && (_p$.a = setProp(_el$9, "paddingRight", _v$1, _p$.a));
@@ -70579,6 +70751,7 @@ function createWebHost(options) {
     directory,
     rows: () => sized.size().height,
     columns: () => sized.size().width,
+    touch: () => options.touch === true,
     Markdown: (props) => (() => {
       var _el$14 = createElement("text");
       setProp(_el$14, "wrapMode", "word");
@@ -70824,7 +70997,7 @@ function createWebHost(options) {
     }
   };
 }
-var rgb, transparent5, defaultTheme, dialogWidth, fitStart, splitBorder, toastColor;
+var transparent6, defaultTheme, dialogWidth, fitStart, splitBorder, toastColor;
 var init_host = __esm({
   "../../../../src/web/host.tsx"() {
     "use strict";
@@ -70840,35 +71013,11 @@ var init_host = __esm({
     init_src();
     init_solid();
     init_size();
+    init_theme();
     init_Board();
     init_solid2();
-    rgb = (hex) => RGBA.fromHex(hex);
-    transparent5 = RGBA.fromInts(0, 0, 0, 0);
-    defaultTheme = {
-      text: {
-        base: rgb("#eeeeee"),
-        muted: rgb("#808080")
-      },
-      selected: {
-        text: rgb("#fab283"),
-        background: transparent5
-      },
-      background: rgb("#0a0a0a"),
-      raised: {
-        base: rgb("#141414"),
-        high: rgb("#1e1e1e")
-      },
-      focused: {
-        text: rgb("#0a0a0a"),
-        background: rgb("#fab283")
-      },
-      action: rgb("#eeeeee"),
-      info: rgb("#56b6c2"),
-      success: rgb("#7fd88f"),
-      warning: rgb("#f5a742"),
-      error: rgb("#e06c75"),
-      border: rgb("#484848")
-    };
+    transparent6 = RGBA.fromInts(0, 0, 0, 0);
+    defaultTheme = palettes.dark;
     dialogWidth = (size) => size === "large" ? 88 : 60;
     fitStart = (text, max) => text.length > max ? `\u2026${text.slice(text.length - (max - 1))}` : text;
     splitBorder = {
@@ -70898,6 +71047,7 @@ var init_page_board = __esm({
     init_ghostty_web();
     init_fit();
     init_touch();
+    init_theme();
     init_cell_glyphs();
     init_pixel_grid();
     init_ghostty_streams();
@@ -70920,18 +71070,21 @@ var init_page_board = __esm({
       }
       const touchScreen = isTouchDevice();
       const fontSize = fontSizeFor(touchScreen);
+      const scheme = followScheme();
+      const gridTheme = (s) => ({
+        background: hexOf(palettes[s].background),
+        foreground: hexOf(palettes[s].text.base)
+      });
       const terminal = new IA({
         cols: 90,
         rows: 32,
         fontSize,
         fontFamily,
-        theme: {
-          background: "#0a0a0a",
-          foreground: "#eeeeee"
-        }
+        theme: gridTheme(scheme.scheme())
       });
       terminal.open(document.getElementById("terminal"));
       if (touchScreen) keepKeyboardDown(document.getElementById("terminal"));
+      document.documentElement.dataset.scheme = scheme.scheme();
       const fit2 = fitTerminal(terminal, document.getElementById("terminal"));
       patchCellGlyphs(terminal.renderer);
       const measuring = document.createElement("canvas").getContext("2d");
@@ -71006,9 +71159,18 @@ var init_page_board = __esm({
           httpApi.setDirectory(initialDirectory);
         }
       }
+      scheme.subscribe((s) => {
+        document.documentElement.dataset.scheme = s;
+        const grid = terminal.renderer;
+        grid?.setTheme(gridTheme(s));
+        grid?.render(terminal.wasmTerm, true, terminal.viewportY ?? 0, terminal, 1);
+        renderer.requestRender();
+      });
       const web = createWebHost2({
         api,
         renderer,
+        theme: scheme.theme,
+        touch: touchScreen,
         directory: live ? initialDirectory : query.get("sample") ? "/home/someone/work/clients/acme-corporation/internal/billing-service" : void 0,
         // The sample page lists a few projects with long paths, so the switcher can be looked at without a server.
         projects: httpApi ? () => httpApi.projects() : query.get("sample") ? async () => [{

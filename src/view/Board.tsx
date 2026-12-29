@@ -35,6 +35,9 @@ export function Board(props: { host: BoardHost }) {
   const theme = host.theme
   // A phone has about 35 columns. Labels never wrap there: a label that does not fit ends in an ellipsis, and only prose wraps.
   const narrow = () => host.columns() < 70
+  // On a touch screen a selected row looks like a hovered one, and nothing is hovered: it shows only once a key has moved it.
+  const [keyed, setKeyed] = createSignal(false)
+  const lit = (selected: boolean) => selected && (!host.touch() || keyed())
   const [snapshot, setSnapshot] = createSignal<Snapshot>(emptySnapshot)
   const snapTasks = createMemo(() => snapshot().tasks)
   const snapEntries = createMemo(() => snapshot().entries)
@@ -82,8 +85,6 @@ export function Board(props: { host: BoardHost }) {
     clearInterval(ticker)
   })
 
-  const base = theme.text.base
-  const border = theme.border
   const ramp = (urgency: number) => {
     const [from, to, at] =
       urgency < 0.5
@@ -93,6 +94,8 @@ export function Board(props: { host: BoardHost }) {
     return RGBA.fromValues(mix(from.r, to.r), mix(from.g, to.g), mix(from.b, to.b), 1)
   }
   const treeGray = RGBA.fromValues(0.5, 0.5, 0.5, 1)
+  // OpenTUI's scrollbars are dark grey on dark by default; on a light page they need the theme's own.
+  const scrollbar = () => (theme.scrollbar ? { trackOptions: { backgroundColor: theme.scrollbar.track, foregroundColor: theme.scrollbar.thumb } } : undefined)
   const color = (tone: Tone | "muted") => {
     if (tone === "muted" || tone === "neutral") return theme.text.muted
     if (tone === "success") return theme.success
@@ -212,7 +215,7 @@ export function Board(props: { host: BoardHost }) {
     return (
       <box flexDirection="column" flexShrink={0}>
         <box flexDirection="row" justifyContent="space-between" gap={2}>
-          <text flexGrow={1} flexShrink={1} wrapMode="word" paddingRight={2} fg={base}>
+          <text flexGrow={1} flexShrink={1} wrapMode="word" paddingRight={2} fg={theme.text.base}>
             {props.q.question}
           </text>
           <text flexShrink={0} paddingLeft={1} paddingRight={1} fg={color("muted")}>
@@ -229,7 +232,7 @@ export function Board(props: { host: BoardHost }) {
             </box>
           }
         >
-          <scrollbox height={12} marginTop={1} flexShrink={0}>
+          <scrollbox height={12} marginTop={1} flexShrink={0} scrollbarOptions={scrollbar()}>
             <text wrapMode="word" fg={color("muted")}>
               {body}
             </text>
@@ -257,9 +260,12 @@ export function Board(props: { host: BoardHost }) {
             <box marginTop={1} flexShrink={0}>
               <text fg={theme.info}>{heading}</text>
             </box>
-            <box border borderStyle="rounded" borderColor={border} paddingLeft={1} paddingRight={1} flexShrink={0}>
+            <box border borderStyle="rounded" borderColor={theme.border} paddingLeft={1} paddingRight={1} flexShrink={0}>
               <input
                 focused
+                textColor={theme.text.base}
+                focusedTextColor={theme.text.base}
+                placeholderColor={theme.text.muted}
                 placeholder={placeholder}
                 onInput={(value: string) => (typed = value)}
                 onSubmit={(value: string) => finish(value ?? typed)}
@@ -311,7 +317,7 @@ export function Board(props: { host: BoardHost }) {
             <box marginTop={1} flexShrink={0}>
               <text fg={theme.info}>You asked:</text>
             </box>
-            <text wrapMode="word" fg={base}>
+            <text wrapMode="word" fg={theme.text.base}>
               {text}
             </text>
             <box marginTop={1} flexShrink={0}>
@@ -328,7 +334,7 @@ export function Board(props: { host: BoardHost }) {
                   </Show>
                 }
               >
-                <scrollbox height={12} flexShrink={0}>
+                <scrollbox height={12} flexShrink={0} scrollbarOptions={scrollbar()}>
                   <Markdown content={replyText()} />
                 </scrollbox>
               </Show>
@@ -405,8 +411,8 @@ export function Board(props: { host: BoardHost }) {
           resolve(value)
         }
         const [cursor, setCursor] = createSignal(Math.max(0, items.findIndex((item) => item.recommended)))
-        const tint = (position: number) => (cursor() === position ? theme.selected.text : base)
-        const move = (delta: number) => setCursor((i) => (i + delta + items.length) % items.length)
+        const tint = (position: number) => (lit(cursor() === position) ? theme.selected.text : theme.text.base)
+        const move = (delta: number) => (setKeyed(true), setCursor((i) => (i + delta + items.length) % items.length))
         let optionScroll: any
 
         setDialogKeys({ up: () => move(-1), down: () => move(1), enter: () => finish(items[cursor()].value) })
@@ -431,7 +437,7 @@ export function Board(props: { host: BoardHost }) {
             const height = Math.max(6, Math.min(wanted, host.rows() - 6))
             return (
               <box flexDirection="column" paddingLeft={2} paddingRight={2} paddingBottom={1}>
-                <scrollbox ref={(el: any) => (optionScroll = el)} height={height} flexShrink={0}>
+                <scrollbox ref={(el: any) => (optionScroll = el)} height={height} flexShrink={0} scrollbarOptions={scrollbar()}>
                   <QuestionHeader q={q} hint="esc" flat />
                   <box flexShrink={0} marginTop={1} />
                   <For each={items}>
@@ -440,7 +446,7 @@ export function Board(props: { host: BoardHost }) {
                         id={`question-option-${index()}`}
                         flexDirection="column"
                         marginBottom={item.hint && index() < items.length - 1 ? 1 : 0}
-                        backgroundColor={cursor() === index() ? theme.selected.background : undefined}
+                        backgroundColor={lit(cursor() === index()) ? theme.selected.background : undefined}
                         onMouseUp={() => finish(item.value)}
                         onMouseMove={() => setCursor(index())}
                       >
@@ -510,6 +516,7 @@ export function Board(props: { host: BoardHost }) {
   const moveSelection = (delta: number) => {
     const list = pending()
     if (list.length === 0) return
+    setKeyed(true)
     setSelectedId(list[(selectedIndex() + delta + list.length) % list.length].id)
   }
   const onQuestions = () => tab() === "questions" && !busy() && pending().length > 0
@@ -523,6 +530,7 @@ export function Board(props: { host: BoardHost }) {
     const rows = roadmapRows()
     if (rows.length === 0) return
     const next = (roadmapIndex() + delta + rows.length) % rows.length
+    setKeyed(true)
     setSelectedTask(rows[next].task.id)
     const scroll = mainScroll as any
     const top = scroll?.scrollTop ?? 0
@@ -551,6 +559,7 @@ export function Board(props: { host: BoardHost }) {
     const list = prList()
     if (list.length === 0) return
     const next = (prIndex() + delta + list.length) % list.length
+    setKeyed(true)
     setSelectedPr(list[next].url)
     queueMicrotask(() => (mainScroll as any)?.scrollChildIntoView?.(`pr-row-${next}`))
   }
@@ -637,6 +646,7 @@ export function Board(props: { host: BoardHost }) {
     const list = agents()
     if (list.length === 0) return
     const next = (agentIndex() + delta + list.length) % list.length
+    setKeyed(true)
     setHoverItem(undefined)
     setSelectedAgent(list[next].sessionID)
     queueMicrotask(() => (mainScroll as any)?.scrollChildIntoView?.(`agent-row-${next}`))
@@ -661,20 +671,20 @@ export function Board(props: { host: BoardHost }) {
   const Agents = () => (
     <box flexDirection="column" gap={1}>
       <Show when={agents().length === 0}>
-        <box border borderStyle="rounded" borderColor={border} paddingLeft={1} paddingRight={1}>
+        <box border borderStyle="rounded" borderColor={theme.border} paddingLeft={1} paddingRight={1}>
           <text fg={color("muted")}>No agent is active.</text>
         </box>
       </Show>
       <For each={agents()}>
         {(agent, index) => {
-          const selected = () => agentIndex() === index()
+          const selected = () => lit(agentIndex() === index())
           const seen = () => lastSeen(agent, now())
           return (
             <box
               id={`agent-row-${index()}`}
               border
               borderStyle="rounded"
-              borderColor={selected() ? color("warning") : isActive(agent) ? color("success") : border}
+              borderColor={selected() ? color("warning") : isActive(agent) ? color("success") : theme.border}
               title={` ${clip(agent.name, 14)} · ${seen()} `}
               flexDirection="column"
               paddingLeft={1}
@@ -689,12 +699,12 @@ export function Board(props: { host: BoardHost }) {
                 <text fg={color("muted")}>Nothing open.</text>
               </Show>
               <Show when={agent.prs.length > 0}>
-                <box border borderStyle="rounded" borderColor={border} bottomTitle={` PRs (${agent.prs.length}) `} flexDirection="column" paddingLeft={1} paddingRight={1}>
+                <box border borderStyle="rounded" borderColor={theme.border} bottomTitle={` PRs (${agent.prs.length}) `} flexDirection="column" paddingLeft={1} paddingRight={1}>
                   <For each={agent.prs}>
                     {(item) => {
                       const label = () => snapStates().find((s) => s.id === item.state)
                       const key = `pr:${item.url}`
-                      const hot = () => hoverItem() === key
+                      const hot = () => hoverItem() === key && !host.touch()
                       return (
                         <box
                           flexDirection={narrow() ? "column" : "row"}
@@ -710,7 +720,7 @@ export function Board(props: { host: BoardHost }) {
                             openAgentPr(item.url, agent.sessionID)
                           }}
                         >
-                          <text flexShrink={1} wrapMode="none" fg={hot() ? theme.selected.text : base}>
+                          <text flexShrink={1} wrapMode="none" fg={hot() ? theme.selected.text : theme.text.base}>
                             {item.pr ? `#${item.pr} ` : ""}
                             {clip(item.title, narrow() ? Math.max(8, host.columns() - 10 - (item.pr ? String(item.pr).length + 2 : 0)) : 70)}
                           </text>
@@ -724,12 +734,12 @@ export function Board(props: { host: BoardHost }) {
                 </box>
               </Show>
               <Show when={agent.tasks.length > 0}>
-                <box border borderStyle="rounded" borderColor={border} bottomTitle={` Tasks (${agent.tasks.length}) `} flexDirection="column" paddingLeft={1} paddingRight={1}>
+                <box border borderStyle="rounded" borderColor={theme.border} bottomTitle={` Tasks (${agent.tasks.length}) `} flexDirection="column" paddingLeft={1} paddingRight={1}>
                   <For each={agent.tasks}>
                     {(item) => {
                       const status = () => TASK_STATUSES.find((s) => s.id === item.status)
                       const key = `task:${item.id}`
-                      const hot = () => hoverItem() === key
+                      const hot = () => hoverItem() === key && !host.touch()
                       return (
                         <box
                           flexDirection={narrow() ? "column" : "row"}
@@ -745,7 +755,7 @@ export function Board(props: { host: BoardHost }) {
                             openAgentTask(item.id, agent.sessionID)
                           }}
                         >
-                          <text flexShrink={1} wrapMode="none" fg={hot() ? theme.selected.text : base}>
+                          <text flexShrink={1} wrapMode="none" fg={hot() ? theme.selected.text : theme.text.base}>
                             {clip(item.title, narrow() ? Math.max(8, host.columns() - 10) : 70)}
                           </text>
                           <text flexShrink={0} fg={ramp(status()?.urgency ?? 1)}>
@@ -783,7 +793,7 @@ export function Board(props: { host: BoardHost }) {
   // whole tabs, so none is ever torn apart; the key hint, which would wrap, is left out.
   const Tabs = () => {
     return (
-      <box flexDirection="row" flexWrap={narrow() ? "wrap" : "no-wrap"} gap={narrow() ? 0 : 1} border={["bottom"]} borderStyle="single" borderColor={border} flexShrink={0}>
+      <box flexDirection="row" flexWrap={narrow() ? "wrap" : "no-wrap"} gap={narrow() ? 0 : 1} border={["bottom"]} borderStyle="single" borderColor={theme.border} flexShrink={0}>
         <For each={TABS}>
           {(item) => {
             const active = () => tab() === item.id
@@ -815,7 +825,7 @@ export function Board(props: { host: BoardHost }) {
   const Prs = () => (
     <box flexDirection="column" gap={1}>
       <Show when={groups().length === 0}>
-        <box border borderStyle="rounded" borderColor={border} paddingLeft={1} paddingRight={1}>
+        <box border borderStyle="rounded" borderColor={theme.border} paddingLeft={1} paddingRight={1}>
           <text fg={color("muted")}>No active PR.</text>
         </box>
       </Show>
@@ -836,8 +846,8 @@ export function Board(props: { host: BoardHost }) {
                 // "amber · 3m ago": the agent that owns the PR, then how long ago it last changed.
                 const agoText = () => `${entry.agent ? `${entry.agent} · ` : ""}${age(entry.updatedAt)} ago`
                 const titleMax = () => (prsWidth() > 0 ? Math.max(8, prsWidth() - prefix().length - agoText().length - 2) : 60)
-                const selected = () => prList()[prIndex()]?.url === entry.url
-                const fg = () => (selected() ? theme.selected.text : base)
+                const selected = () => lit(prList()[prIndex()]?.url === entry.url)
+                const fg = () => (selected() ? theme.selected.text : theme.text.base)
                 return (
                   <box
                     id={`pr-row-${prList().findIndex((item) => item.url === entry.url)}`}
@@ -846,7 +856,7 @@ export function Board(props: { host: BoardHost }) {
                     onMouseUp={() => void pick(entry)}
                   >
                     <Show when={index() > 0}>
-                      <box border={["top"]} borderStyle="single" borderColor={border} />
+                      <box border={["top"]} borderStyle="single" borderColor={theme.border} />
                     </Show>
                     <box
                       ref={(el: any) => {
@@ -884,15 +894,15 @@ export function Board(props: { host: BoardHost }) {
   const Roadmap = () => (
     <box flexDirection="column">
       <Show when={roadmapRows().length === 0}>
-        <box border borderStyle="rounded" borderColor={border} paddingLeft={1} paddingRight={1}>
+        <box border borderStyle="rounded" borderColor={theme.border} paddingLeft={1} paddingRight={1}>
           <text fg={color("muted")}>No active task.</text>
         </box>
       </Show>
       <For each={roadmapRows()}>
         {(row) => {
           const status = () => TASK_STATUSES.find((s) => s.id === row.task.status)
-          const selected = () => roadmapIndex() === roadmapRows().indexOf(row)
-          const fg = () => (selected() ? theme.selected.text : row.archived ? treeGray : base)
+          const selected = () => lit(roadmapIndex() === roadmapRows().indexOf(row))
+          const fg = () => (selected() ? theme.selected.text : row.archived ? treeGray : theme.text.base)
           const firstArchived = () => startsArchive(roadmapRows(), roadmapRows().indexOf(row))
           const statusText = () => (row.archived ? "" : ` (${status()?.label ?? row.task.status})`)
           const agentText = () => (row.task.agent && !row.archived ? `${row.task.agent}: ` : "")
@@ -949,7 +959,7 @@ export function Board(props: { host: BoardHost }) {
   const Questions = () => (
     <box flexDirection="column" gap={1}>
       <Show when={pending().length === 0}>
-        <box border borderStyle="rounded" borderColor={border} paddingLeft={1} paddingRight={1}>
+        <box border borderStyle="rounded" borderColor={theme.border} paddingLeft={1} paddingRight={1}>
           <text fg={color("muted")}>No agent is waiting for you.</text>
         </box>
       </Show>
@@ -958,7 +968,7 @@ export function Board(props: { host: BoardHost }) {
           <box
             border
             borderStyle="rounded"
-            borderColor={index() === selectedIndex() ? color("warning") : color("muted")}
+            borderColor={lit(index() === selectedIndex()) ? color("warning") : color("muted")}
             title={narrow() ? ` ${age(q.askedAt)} ago ` : ` ${clip(q.question, 70)} · ${age(q.askedAt)} ago `}
             flexDirection="column"
             paddingLeft={1}
@@ -967,7 +977,7 @@ export function Board(props: { host: BoardHost }) {
             onMouseUp={() => void answerQuestion(q.id)}
           >
             <Show when={narrow()}>
-              <text wrapMode="word" fg={base} marginBottom={1}>{q.question}</text>
+              <text wrapMode="word" fg={theme.text.base} marginBottom={1}>{q.question}</text>
             </Show>
             <text wrapMode="word" fg={color("muted")}>{q.context.trim() || "No description."}</text>
           </box>
@@ -979,15 +989,20 @@ export function Board(props: { host: BoardHost }) {
   const Queue = () => {
     const q = () => snapQueue()
     const [hovered, setHovered] = createSignal<string>()
-    const hover = (id: string) => (hovered() === id ? theme.selected.background : undefined)
+    const hover = (id: string) => (hovered() === id && !host.touch() ? theme.selected.background : undefined)
     const open = (id: string, description: string, sessionID: string | undefined) =>
       openSession(sessionID ?? null, `"${description}" (${id})`, "It was queued before sessions were recorded.")
     const running = () => q().jobs.filter((job) => job.state === "running").length
+    // On a phone the row has no room to spare: the weight tag goes, and the description gets what is left after the mark, the
+    // agent and the time, and ends in "…". Outside: page padding 2, border 2, box padding 2, gap 2.
+    const tag = (weight: string) => (narrow() ? "" : `[${weight}] `)
+    const room = (prefix: string, right: string) => (narrow() ? Math.max(4, host.columns() - 8 - prefix.length - right.length) : 60)
+    const who = (agent: string | null | undefined) => (agent ? `${agent} · ` : "")
     return (
       <box
         border
         borderStyle="rounded"
-        borderColor={q().jobs.length ? color("success") : border}
+        borderColor={q().jobs.length ? color("success") : theme.border}
         title={` Queue · ${running()} running · ${q().jobs.length - running()} waiting `}
         bottomTitle={` CPU ${q().cpuPercent}% · RAM ${q().memPercent}% `}
         bottomTitleAlignment="right"
@@ -999,6 +1014,7 @@ export function Board(props: { host: BoardHost }) {
         <scrollbox
           ref={(el: any) => queueMicrotask(() => el?.scrollTo?.(Infinity))}
           height={5}
+          scrollbarOptions={scrollbar()}
           stickyScroll
           stickyStart="bottom"
           contentOptions={{ minHeight: "100%" }}
@@ -1021,10 +1037,11 @@ export function Board(props: { host: BoardHost }) {
                   onMouseUp={() => open(r.id, r.description, r.sessionID)}
                 >
                   <text flexGrow={1} flexShrink={1} wrapMode="none" fg={failed ? color("danger") : color("success")}>
-                    {failed ? "✗" : "✓"} [{r.weight}] {clip(r.description, 60)}
+                    {failed ? "✗" : "✓"} {tag(r.weight)}{clip(r.description, room(`✓ ${tag(r.weight)}`, `${who(r.agent)}${age(r.finishedAt)} ago`))}
                     {r.overBudget ? ` · over budget (${r.peakMb} MB, wrong tier)` : ""}
                   </text>
                   <text flexShrink={0} fg={color("muted")}>
+                    {who(r.agent)}
                     {age(r.finishedAt)} ago
                   </text>
                 </box>
@@ -1043,10 +1060,11 @@ export function Board(props: { host: BoardHost }) {
                 onMouseUp={() => open(job.id, job.description, job.sessionID)}
               >
                 <text flexGrow={1} flexShrink={1} wrapMode="none" fg={color("muted")}>
-                  ▶ [{job.weight}] {clip(job.description, 60)}
+                  ▶ {tag(job.weight)}{clip(job.description, room(`▶ ${tag(job.weight)}`, `${who(job.agent)}${age(job.startedAt ?? job.queuedAt)}`))}
                   {job.paused ? " (paused)" : job.restored ? " (resumed)" : ""}
                 </text>
                 <text flexShrink={0} fg={color("muted")}>
+                  {who(job.agent)}
                   {age(job.startedAt ?? job.queuedAt)}
                 </text>
               </box>
@@ -1060,7 +1078,7 @@ export function Board(props: { host: BoardHost }) {
   return (
     <box flexDirection="column" height="100%" padding={1}>
       <Tabs />
-      <scrollbox ref={(el: any) => (mainScroll = el)} flexGrow={1} flexShrink={1}>
+      <scrollbox ref={(el: any) => (mainScroll = el)} flexGrow={1} flexShrink={1} scrollbarOptions={scrollbar()}>
         <Show
           when={tab() === "roadmap"}
           fallback={

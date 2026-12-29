@@ -162,7 +162,8 @@ export function forwardMouse(terminal: TerminalLike, send: (report: string) => v
     if (!tap) return
     const cell = at({ clientX: tap.x, clientY: tap.y })
     if (!cell) return
-    // Move first, so what is under the finger is selected as it is under a mouse, then press and release.
+    // A pointer move first: OpenTUI finds the row to press from where the pointer last was, so without it the tap lands on
+    // nothing. The board draws no hover on a touch screen (host.touch()), so the move shows nothing.
     report(32 | 3, cell)
     report(0, cell)
     report(0, cell, true)

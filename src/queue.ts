@@ -78,6 +78,8 @@ export type JobInfo = {
   paused: boolean
   peakMb: number
   budgetMb: number
+  /** The name of the agent whose session queued it. Filled in when the board is read, never stored. */
+  agent?: string | null
 }
 
 export type JobResult = {
@@ -114,6 +116,8 @@ export type Recent = {
   overBudget: boolean
   projectID?: string
   sessionID?: string
+  /** The name of the agent whose session queued it. Filled in when the board is read, never stored. */
+  agent?: string | null
 }
 
 export type Wake = (sessionID: string, text: string) => Promise<void>
