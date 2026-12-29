@@ -54,10 +54,11 @@ const signedIn = { headers: { authorization: basic(PASSWORD) } }
 describe("board route on the server's own listener", () => {
   test("the page declares its own font, preloads it and waits for it", async () => {
     const html = await (await get("/api/board/")).text()
+    const v = html.match(/bundle\.js\?v=([0-9a-f]{10})/)![1]
     expect(html).toContain('font-family:"Board Mono"')
-    expect(html).toContain('src:url("fonts/commit-mono-400.woff2")')
-    expect(html).toContain('src:url("fonts/commit-mono-700.woff2")')
-    expect(html).toContain('<link rel="preload" as="font" type="font/woff2" crossorigin href="/api/board/fonts/commit-mono-400.woff2">')
+    expect(html).toContain(`src:url("fonts/commit-mono-400.woff2?v=${v}")`)
+    expect(html).toContain(`src:url("fonts/commit-mono-700.woff2?v=${v}")`)
+    expect(html).toContain(`<link rel="preload" as="font" type="font/woff2" crossorigin href="/api/board/fonts/commit-mono-400.woff2?v=${v}">`)
     expect(html).toContain('data-board-font="Board Mono"')
     expect(html).toContain("font-display:block")
   })
@@ -123,7 +124,10 @@ describe("board route on the server's own listener", () => {
     expect(page.status).toBe(200)
     expect(page.headers.get("content-type")).toContain("text/html")
     expect(page.headers.get("cache-control")).toBe("no-store")
-    expect(await page.text()).toBe(boardPage("/api/board/"))
+    const html = await page.text()
+    const v = html.match(/bundle\.js\?v=([0-9a-f]{10})/)![1]
+    const files = ["bundle.js", "opentui.wasm", "fonts/commit-mono-400.woff2", "fonts/commit-mono-700.woff2"]
+    expect(html).toBe(boardPage("/api/board/", Object.fromEntries(files.map((name) => [name, v]))))
     expect((await get("/api/board/?auth_token=" + Buffer.from(`opencode:${PASSWORD}`).toString("base64"))).status).toBe(200)
     expect((await get("/api/board/", { headers: { cookie: "opencode_session_1=good" } })).status).toBe(200)
   })
@@ -138,6 +142,58 @@ describe("board route on the server's own listener", () => {
     expect([...new Uint8Array(await wasm.arrayBuffer())]).toEqual([0, 0x61, 0x73, 0x6d])
     const etag = script.headers.get("etag")!
     expect((await get("/api/board/bundle.js", { headers: { ...signedIn.headers, "if-none-match": etag } })).status).toBe(304)
+  })
+
+  test("the page names its files with a version, and a request for that version may be kept for good", async () => {
+    const html = await (await get("/api/board/", signedIn)).text()
+    const v = html.match(/bundle\.js\?v=([0-9a-f]{10})/)![1]
+    expect(html).toContain(`<link rel="preload" as="fetch" type="application/wasm" crossorigin href="/api/board/opentui.wasm?v=${v}">`)
+    for (const name of ["bundle.js", "opentui.wasm", "fonts/commit-mono-400.woff2", "fonts/commit-mono-700.woff2"]) {
+      const kept = await get(`/api/board/${name}?v=${v}`)
+      expect([name, kept.headers.get("cache-control")]).toEqual([name, "public, max-age=31536000, immutable"])
+      // A version that is not the current one (an old page, a guess) is checked each time.
+      expect((await get(`/api/board/${name}?v=0000000000`)).headers.get("cache-control")).toBe("no-cache")
+      expect((await get(`/api/board/${name}`)).headers.get("cache-control")).toBe("no-cache")
+    }
+    // The page itself is never kept: it is what says which version is current.
+    expect((await get("/api/board/", signedIn)).headers.get("cache-control")).toBe("no-store")
+  })
+
+  test("the version changes when a file changes, and the old one is no longer kept for good", async () => {
+    const html = (await (await get("/api/board/", signedIn)).text()).match(/bundle\.js\?v=([0-9a-f]{10})/)![1]
+    await writeFile(join(dir, "bundle.js"), "console.log('board, rebuilt')")
+    try {
+      const next = (await (await get("/api/board/", signedIn)).text()).match(/bundle\.js\?v=([0-9a-f]{10})/)![1]
+      expect(next).not.toBe(html)
+      expect((await get(`/api/board/bundle.js?v=${html}`)).headers.get("cache-control")).toBe("no-cache")
+      expect((await get(`/api/board/bundle.js?v=${next}`)).headers.get("cache-control")).toContain("immutable")
+    } finally {
+      await writeFile(join(dir, "bundle.js"), "console.log('board')")
+    }
+  })
+
+  test("brotli when the browser takes it and the copy is ready, gzip until then, and the same bytes either way", async () => {
+    const big = "console.log('board');\n".repeat(5000)
+    await writeFile(join(dir, "bundle.js"), big)
+    try {
+      await get("/api/board/", signedIn)
+      // Brotli at its best setting is made once in the background; wait for it.
+      let br: Response | undefined
+      for (let i = 0; i < 100; i++) {
+        br = await get("/api/board/bundle.js", { headers: { "accept-encoding": "br, gzip" } })
+        if (br.headers.get("content-encoding") === "br") break
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      }
+      expect(br!.headers.get("content-encoding")).toBe("br")
+      expect(await br!.text()).toBe(big)
+      const gz = await get("/api/board/bundle.js", { headers: { "accept-encoding": "gzip" } })
+      expect(gz.headers.get("content-encoding")).toBe("gzip")
+      expect(await gz.text()).toBe(big)
+      expect(Number(br!.headers.get("content-length"))).toBeLessThan(Number(gz.headers.get("content-length")))
+      expect((await get("/api/board/bundle.js", { headers: { "accept-encoding": "identity" } })).headers.get("content-encoding")).toBeNull()
+    } finally {
+      await writeFile(join(dir, "bundle.js"), "console.log('board')")
+    }
   })
 
   test("serves only the listed files: no traversal, no other names", async () => {

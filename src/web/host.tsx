@@ -51,6 +51,8 @@ export interface WebHostOptions {
   onSignOut?: () => void
   /** The main pointer is a finger: nothing hovers, so a dialog shows no focused option until a key moves it. */
   touch?: boolean
+  /** Whether the page is on screen. Reactive. A hidden board does not poll or reload (see trackVisibility). */
+  visible?: () => boolean
   /** The colors, read each time they are drawn. Leave it out for the dark palette. Pass `followScheme().theme` to follow the browser. */
   theme?: Palette
   openUrl?: (url: string) => void
@@ -285,6 +287,7 @@ export function createWebHost(options: WebHostOptions) {
     rows: () => sized.size().height,
     columns: () => sized.size().width,
     touch: () => options.touch === true,
+    visible: options.visible,
     Markdown: (props) => (
       <text wrapMode="word" fg={theme.text.base}>
         {props.content}
@@ -314,8 +317,10 @@ export function createWebHost(options: WebHostOptions) {
       })),
     })
     if (!picked || picked === current) return
-    setDirectory(picked)
+    // The page points its API at the project first: setting the signal makes the board reload at once, and that request
+    // has to ask for the new project, not the old one.
     options.onDirectory?.(picked)
+    setDirectory(picked)
   }
   layers.push(() => [
     { id: "the-board.project", title: "Board: switch project", bind: "p", palette: true, run: () => void chooseProject() },

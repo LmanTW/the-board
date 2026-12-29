@@ -50,12 +50,17 @@ export function Board(props: { host: BoardHost }) {
   const [selectedPr, setSelectedPr] = createSignal<string | undefined>()
 
   let latest = 0
+  let lastLoad = 0
   let unsubscribe: (() => void) | undefined
   const subscribe = () => {
     unsubscribe?.()
     unsubscribe = api.onUpdated(load)
   }
+  // A board nobody looks at does not ask the server for anything: the change is remembered and loaded when it is shown again.
+  const hidden = () => host.visible?.() === false
   const load = () => {
+    if (hidden()) return
+    lastLoad = Date.now()
     const ticket = ++latest
     void api
       .list()
@@ -70,16 +75,31 @@ export function Board(props: { host: BoardHost }) {
     on(
       () => host.directory(),
       () => {
-        setSnapshot(emptySnapshot)
+        // The last board of this project, if the host kept one, is shown at once and replaced when the fresh one arrives.
+        setSnapshot(api.cached?.(host.directory()) ?? emptySnapshot)
         setSelectedTask(undefined)
         subscribe()
         load()
       },
     ),
   )
+  createEffect(
+    on(
+      () => !hidden(),
+      (shown) => {
+        if (shown) load()
+      },
+      { defer: true },
+    ),
+  )
   onCleanup(() => unsubscribe?.())
-  const clock = setInterval(load, 5000)
-  const ticker = setInterval(() => setNow(Date.now()), 1000)
+  // The poll keeps what no event announces fresh (the load figures, "active 3m ago"). A load that an event just caused makes it needless.
+  const clock = setInterval(() => {
+    if (Date.now() - lastLoad >= 3000) load()
+  }, 5000)
+  const ticker = setInterval(() => {
+    if (!hidden()) setNow(Date.now())
+  }, 1000)
   onCleanup(() => {
     clearInterval(clock)
     clearInterval(ticker)

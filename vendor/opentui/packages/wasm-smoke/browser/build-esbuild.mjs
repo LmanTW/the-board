@@ -27,7 +27,8 @@ await writeFile(
   [
     'import "./process-shim.ts"',
     'import { createWasmBackend } from "../../core/src/platform/ffi.wasm.ts"',
-    'globalThis.__OPENTUI_FFI_BACKEND__ = await createWasmBackend({ module: await (await fetch(new URL("opentui.wasm", import.meta.url))).arrayBuffer() })',
+    // The page names this script with ?v=<hash> so the browser may keep it for good; the wasm next to it carries the same version.
+    'globalThis.__OPENTUI_FFI_BACKEND__ = await createWasmBackend({ module: await (await fetch(new URL("opentui.wasm" + new URL(import.meta.url).search, import.meta.url))).arrayBuffer() })',
     `await import(${JSON.stringify(resolve(entry))})`,
     "",
   ].join("\n"),
@@ -41,6 +42,9 @@ try {
     platform: "browser",
     target: "es2022",
     sourcemap: "linked",
+    // The page is the biggest download: minified it is a third smaller, and gzip or brotli shrink it further. BOARD_MINIFY=0 keeps
+    // readable code for debugging.
+    minify: process.env.BOARD_MINIFY !== "0",
     supported: { "top-level-await": true },
     logLevel: "warning",
     define: { "process.env.NODE_ENV": '"production"' },

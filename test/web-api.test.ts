@@ -87,7 +87,7 @@ describe("createHttpApi", () => {
     stop()
     api.close()
     expect(count).toBe(2)
-    expect(server.calls[0]!.url).toBe("http://server:1/api/event")
+    expect(server.calls[0]!.url).toBe("http://server:1/api/event?types=rpc.the-board.updated")
     expect(server.calls[0]!.headers.accept).toBe("text/event-stream")
   })
 

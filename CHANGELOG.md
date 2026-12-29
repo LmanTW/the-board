@@ -7,6 +7,20 @@ First public release.
 - The web board follows the browser's light or dark setting, live: the board's colors, the page behind it, the scrollbars and
   the sign-in form all switch when the setting does, without a reload. The light palette keeps every text color at 4.5:1 or
   more against its page.
+- The web board uses much less network and feels faster:
+  - The script and wasm are minified and sent with brotli where the browser takes it (gzip otherwise): about 930 KB on a cold
+    load instead of 1.29 MB. The brotli copy is made once, in the background, when the file is first seen.
+  - The page names each file with a version (`?v=` and a hash of the build), so the browser keeps them for a year and a
+    reload or a return visit downloads nothing. A new build has a new version, so nothing stale is ever served.
+  - The wasm download starts with the page, beside the script, instead of after it.
+  - The event stream asks for the board's own events only, instead of every event of every session. Board updates that
+    arrive in a burst become one reload, a stream that is down is retried after 2, 4, 8, 16 and then 30 seconds, and a
+    project switch reuses the open stream.
+  - A tab that is not on screen does not reload or poll; it catches up when it is shown again. The board also reloads at
+    most once per few seconds when an event has just done so.
+  - The last board of each project (up to eight, for a day) is kept in the browser. Opening the page, switching project or
+    coming back shows it at once, and the fresh one replaces it a moment later. The project list opens at once from the last
+    list and refreshes in the background. Signing out, or a 401, forgets all of it.
 - The queue schedules smarter: a command that fits starts ahead of one that does not, so a `light` command runs beside a
   `heavy` one instead of waiting for it, and the machine is not left idle behind a big job. A command starts when a slot
   is free (`capacity` is now 5: a heavy command and two light ones), enough memory is free, and the memory promised to the

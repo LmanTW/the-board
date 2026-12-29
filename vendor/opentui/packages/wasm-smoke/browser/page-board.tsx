@@ -4,6 +4,7 @@ import { init, Terminal } from "ghostty-web"
 import { fitTerminal } from "./fit.ts"
 import { fontSizeFor, isTouchDevice, keepKeyboardDown } from "./touch.ts"
 import { followScheme, hexOf, palettes, type Scheme } from "../../../../../src/web/theme.ts"
+import { trackVisibility } from "../../../../../src/web/visibility.ts"
 import { patchCellGlyphs } from "./cell-glyphs.ts"
 import { alignRenderer, keepCanvasSizeExact } from "./pixel-grid.ts"
 import { createGhosttyStreams } from "./ghostty-streams.ts"
@@ -36,6 +37,7 @@ try {
   const fontSize = fontSizeFor(touchScreen)
   // The board follows the browser's light or dark setting, live. The grid's colors come from the same palette as the board's own.
   const scheme = followScheme()
+  const visibility = trackVisibility()
   const gridTheme = (s: Scheme) => ({ background: hexOf(palettes[s].background), foreground: hexOf(palettes[s].text.base) })
   const terminal = new Terminal({ cols: 90, rows: 32, fontSize, fontFamily, theme: gridTheme(scheme.scheme()) })
   terminal.open(document.getElementById("terminal")!)
@@ -117,6 +119,8 @@ try {
         baseUrl: live,
         password: direct ? (query.get("password") ?? "") : pagePassword,
         directory: initialDirectory,
+        // The last board of each project is kept here, so a reload or a switch paints at once and refreshes behind it.
+        storage: localStorage,
         // A 401 means the session ended (timeout, restart, or a changed password): back to the sign-in form.
         onSignedOut: () => (base ? location.reload() : location.assign("/login")),
       })
@@ -144,6 +148,7 @@ try {
     renderer,
     theme: scheme.theme,
     touch: touchScreen,
+    visible: visibility.visible,
     directory: live ? initialDirectory : query.get("sample") ? "/home/someone/work/clients/acme-corporation/internal/billing-service" : undefined,
     // The sample page lists a few projects with long paths, so the switcher can be looked at without a server.
     projects: httpApi
@@ -157,7 +162,7 @@ try {
         : undefined,
     // Only a page that signed in through the login form has a session to end.
     // On OpenCode's own port the sign-in belongs to OpenCode (a pairing cookie or the browser's saved credentials), which a page cannot end.
-    onSignOut: live && !direct && !base ? () => void fetch("/logout", { method: "POST", credentials: "same-origin" }).finally(() => location.assign("/login")) : undefined,
+    onSignOut: live && !direct && !base ? () => (httpApi?.clearCache(), void fetch("/logout", { method: "POST", credentials: "same-origin" }).finally(() => location.assign("/login"))) : undefined,
     onDirectory: (directory) => {
       // The API reads the directory at each call, so switching is one assignment plus a reload of the view.
       httpApi?.setDirectory(directory)

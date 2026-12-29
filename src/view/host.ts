@@ -11,6 +11,8 @@ import type { Snapshot } from "../board.js"
 /** The calls the view makes to the board server. Mirrors the TheBoard RPC in ../rpc.ts. */
 export interface BoardApi {
   list(): Promise<Snapshot>
+  /** The last snapshot of a project (the current one when none is named), if one is kept: shown at once while `list` fetches the new one. */
+  cached?(directory?: string): Snapshot | undefined
   remove(input: { url: string }): Promise<unknown>
   answer(input: { id: string; answer: string }): Promise<unknown>
   dismiss(input: { id: string }): Promise<unknown>
@@ -126,6 +128,8 @@ export interface BoardHost {
    * touched) until a key moves the selection.
    */
   touch(): boolean
+  /** Whether the board is on screen. Reactive. While it is not, the view neither polls nor reloads. Leave it out when it always is. */
+  visible?(): boolean
   /** Renders markdown. A host without syntax highlighting shows the text as it is. */
   Markdown(props: { content: string; streaming?: boolean }): JSX.Element
 }
