@@ -40,7 +40,7 @@ export default Plugin.define({
     const envFile = options.nix === false ? undefined : projectEnvFile(ctx.location.project.canonical, options.nixEnvDir)
 
     const sessionInfo = async (sessionID: string) =>
-      (await ctx.session.get({ sessionID }).catch(() => undefined)) as { title?: string; directory?: string } | undefined
+      (await ctx.session.get({ sessionID }).catch(() => undefined)) as Awaited<ReturnType<Services["sessionInfo"]>>
 
     // When each named session last did something. The board asks every 5 seconds, so a short cache keeps it to one
     // lookup per session per few seconds however many boards are open.

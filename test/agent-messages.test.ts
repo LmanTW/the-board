@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { findAgent, formatDispatch, formatMessage, MessageLimiter } from "../src/agent-messages.ts"
+import { findAgent, formatDispatch, formatMessage, inheritModel, MessageLimiter } from "../src/agent-messages.ts"
 
 describe("findAgent", () => {
   const names = { ses_a: "Alma", ses_b: "Otis" }
@@ -71,5 +71,20 @@ describe("formatDispatch", () => {
     expect(text).toContain('agent_send (to: "Alma")')
     expect(text).toContain("task_update")
     expect(text).toContain("Do not start other agents with agent_dispatch")
+  })
+})
+
+describe("inheritModel", () => {
+  test("a dispatched agent gets the dispatcher's provider, model and variant", () => {
+    expect(inheritModel({ id: "claude-sonnet-5.5", providerID: "anthropic", variant: "high" })).toEqual({ id: "claude-sonnet-5.5", providerID: "anthropic", variant: "high" })
+  })
+  test("a model without a variant has none, and nothing else is copied", () => {
+    expect(inheritModel({ id: "gpt-x", providerID: "openai", extra: 1 } as never)).toEqual({ id: "gpt-x", providerID: "openai" })
+  })
+  test("when the session does not say, nothing is set and OpenCode chooses", () => {
+    expect(inheritModel(undefined)).toBeUndefined()
+    expect(inheritModel(null)).toBeUndefined()
+    expect(inheritModel({ id: "gpt-x" })).toBeUndefined()
+    expect(inheritModel({ providerID: "openai" })).toBeUndefined()
   })
 })

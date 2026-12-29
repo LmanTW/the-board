@@ -1,4 +1,4 @@
-import { findAgent, formatDispatch, formatMessage, MAX_MESSAGE_CHARS, MessageLimiter } from "../agent-messages.js"
+import { findAgent, formatDispatch, inheritModel, formatMessage, MAX_MESSAGE_CHARS, MessageLimiter } from "../agent-messages.js"
 import { agentName, text, type Editor, type Services } from "./context.js"
 
 export function registerAgentTools(editor: Editor, services: Services) {
@@ -61,6 +61,7 @@ export function registerDispatchTool(editor: Editor, services: Services) {
     options: { codemode: false },
     description: [
       "Start a new agent on this project with a task, and return its name at once. The new agent is a normal agent of its own: it gets a name,",
+      "uses the same model as you,",
       "appears on the board, and works in its own session, in parallel with you. It starts from nothing, so write the task so it can be done with no other context.",
       "It tells you when it is done with agent_send, and the message arrives as a new prompt: end your turn instead of waiting for it.",
       "NEVER use this unless the human has explicitly asked you to start another agent, or your own task says to. Doing the work yourself, or with a subagent, is the default.",
@@ -87,7 +88,9 @@ export function registerDispatchTool(editor: Editor, services: Services) {
       if (!directory.startsWith("/")) throw new Error(`The directory must be absolute, got "${directory}".`)
       const wait = limiter.take(context.sessionID, "dispatch")
       if (wait > 0) throw new Error(`You have started several agents already. Wait for them to report; you can start another in ${wait}s.`)
-      const created = (await ctx.session.create({ location: { directory } } as Parameters<typeof ctx.session.create>[0])) as { id?: string }
+      // The new agent works on the model the dispatcher works on, variant included.
+      const model = inheritModel(session?.model)
+      const created = (await ctx.session.create({ location: { directory }, ...(model ? { model } : {}) } as Parameters<typeof ctx.session.create>[0])) as { id?: string }
       const sessionID = created?.id
       if (!sessionID) throw new Error("OpenCode did not return the new session.")
       const name = await names.assign(sessionID, async () => true)

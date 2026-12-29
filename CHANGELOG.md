@@ -7,6 +7,8 @@ First public release.
 - The web board follows the browser's light or dark setting, live: the board's colors, the page behind it, the scrollbars and
   the sign-in form all switch when the setting does, without a reload. The light palette keeps every text color at 4.5:1 or
   more against its page.
+- `agent_dispatch` starts the new agent on the dispatcher's own model (provider, model and variant), not on whatever default
+  OpenCode would pick. If the dispatcher's session does not say, OpenCode chooses as it does for any new session.
 - On a touch screen nothing shows as hovered or selected: a row lights up only after a key moves the selection.
 - Each row of the queue shows the agent that queued the command, before the time and after a dot ("amber · 2m"). On a phone
   the weight tag goes so the description keeps room and still ends in "…".

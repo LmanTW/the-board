@@ -1,5 +1,17 @@
 export const MAX_MESSAGE_CHARS = 4000
 
+/** A model as OpenCode names it: the provider, the model and, for some, a variant (a reasoning effort). */
+export type ModelRef = { id: string; providerID: string; variant?: string }
+
+/**
+ * The model a dispatched agent starts on: the dispatcher's own, so a task is not quietly handed to whatever the default is.
+ * Undefined when the dispatcher's session does not say, and then OpenCode picks as it does for any new session.
+ */
+export function inheritModel(model: Partial<ModelRef> | null | undefined): ModelRef | undefined {
+  if (!model || typeof model.id !== "string" || typeof model.providerID !== "string" || !model.id || !model.providerID) return undefined
+  return { id: model.id, providerID: model.providerID, ...(model.variant ? { variant: model.variant } : {}) }
+}
+
 /** The session of the agent with this name (ignoring case), or undefined. */
 export function findAgent(names: Record<string, string>, name: string) {
   const wanted = name.trim().toLowerCase()

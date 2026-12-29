@@ -35,7 +35,7 @@ export type Services = {
   names: NameStore
   envFile: string | undefined
   notify: () => void
-  sessionInfo: (sessionID: string) => Promise<{ title?: string; directory?: string } | undefined>
+  sessionInfo: (sessionID: string) => Promise<{ title?: string; directory?: string; model?: { id: string; providerID: string; variant?: string } } | undefined>
 }
 
 export const text = (content: string) => ({ content })
