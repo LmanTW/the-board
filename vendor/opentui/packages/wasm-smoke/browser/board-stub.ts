@@ -61,7 +61,7 @@ export function createStubApi() {
     ],
     queue: {
       capacity: 3, used: 1, freeMemoryMb: 9000, memPercent: 24, cpuPercent: 17,
-      jobs: [{ id: "q1", command: "zig build wasm", description: "Rebuild wasm", weight: "heavy", cwd: "/", sessionID: "ses_1", state: "running", queuedAt: minutes(2), startedAt: minutes(2), attempts: 1, restored: false, paused: false, peakMb: 600, budgetMb: 4000, agent: "amber" }],
+      jobs: [{ id: "q1", command: "zig build wasm", description: "Rebuild wasm", weight: "heavy", cwd: "/", sessionID: "ses_1", state: "running", queuedAt: minutes(2), startedAt: minutes(2), attempts: 1, restored: false, paused: false, peakMb: 600, budgetMb: 4000, agent: "amber" }, { id: "q2", command: "bun test", description: "Run the test suite", weight: "light", cwd: "/", sessionID: "ses_2", state: "queued", queuedAt: minutes(1), startedAt: null, attempts: 0, restored: false, paused: false, peakMb: 0, budgetMb: 1000, agent: "birch" }],
       recent: [{ id: "q0", description: "Typecheck the board", weight: "light", exitCode: 0, timedOut: false, cancelled: false, ranMs: 3000, logFile: "", finishedAt: minutes(1), peakMb: 270, overBudget: false, agent: "amber" }],
     },
   }

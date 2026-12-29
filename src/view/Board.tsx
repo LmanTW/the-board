@@ -994,9 +994,11 @@ export function Board(props: { host: BoardHost }) {
       openSession(sessionID ?? null, `"${description}" (${id})`, "It was queued before sessions were recorded.")
     const running = () => q().jobs.filter((job) => job.state === "running").length
     // On a phone the row has no room to spare: the weight tag goes, and the description gets what is left after the mark, the
-    // agent and the time, and ends in "…". Outside: page padding 2, border 2, box padding 2, gap 2.
+    // agent and the time, and ends in "…". Outside: page padding 2, border 2, box padding 2, gap 2, and the time's own padding 1.
     const tag = (weight: string) => (narrow() ? "" : `[${weight}] `)
-    const room = (prefix: string, right: string) => (narrow() ? Math.max(4, host.columns() - 8 - prefix.length - right.length) : 60)
+    const room = (prefix: string, right: string) => (narrow() ? Math.max(4, host.columns() - 9 - prefix.length - right.length) : 60)
+    // A command that runs has a filled arrow, one that waits for its turn an empty circle.
+    const mark = (state: string) => (state === "running" ? "▶" : "○")
     const who = (agent: string | null | undefined) => (agent ? `${agent} · ` : "")
     return (
       <box
@@ -1040,7 +1042,7 @@ export function Board(props: { host: BoardHost }) {
                     {failed ? "✗" : "✓"} {tag(r.weight)}{clip(r.description, room(`✓ ${tag(r.weight)}`, `${who(r.agent)}${age(r.finishedAt)} ago`))}
                     {r.overBudget ? ` · over budget (${r.peakMb} MB, wrong tier)` : ""}
                   </text>
-                  <text flexShrink={0} fg={color("muted")}>
+                  <text flexShrink={0} paddingRight={1} fg={color("muted")}>
                     {who(r.agent)}
                     {age(r.finishedAt)} ago
                   </text>
@@ -1060,10 +1062,10 @@ export function Board(props: { host: BoardHost }) {
                 onMouseUp={() => open(job.id, job.description, job.sessionID)}
               >
                 <text flexGrow={1} flexShrink={1} wrapMode="none" fg={color("muted")}>
-                  ▶ {tag(job.weight)}{clip(job.description, room(`▶ ${tag(job.weight)}`, `${who(job.agent)}${age(job.startedAt ?? job.queuedAt)}`))}
+                  {mark(job.state)} {tag(job.weight)}{clip(job.description, room(`${mark(job.state)} ${tag(job.weight)}`, `${who(job.agent)}${age(job.startedAt ?? job.queuedAt)}`))}
                   {job.paused ? " (paused)" : job.restored ? " (resumed)" : ""}
                 </text>
-                <text flexShrink={0} fg={color("muted")}>
+                <text flexShrink={0} paddingRight={1} fg={color("muted")}>
                   {who(job.agent)}
                   {age(job.startedAt ?? job.queuedAt)}
                 </text>

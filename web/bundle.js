@@ -68239,7 +68239,7 @@ function createStubApi() {
       freeMemoryMb: 9e3,
       memPercent: 24,
       cpuPercent: 17,
-      jobs: [{ id: "q1", command: "zig build wasm", description: "Rebuild wasm", weight: "heavy", cwd: "/", sessionID: "ses_1", state: "running", queuedAt: minutes(2), startedAt: minutes(2), attempts: 1, restored: false, paused: false, peakMb: 600, budgetMb: 4e3, agent: "amber" }],
+      jobs: [{ id: "q1", command: "zig build wasm", description: "Rebuild wasm", weight: "heavy", cwd: "/", sessionID: "ses_1", state: "running", queuedAt: minutes(2), startedAt: minutes(2), attempts: 1, restored: false, paused: false, peakMb: 600, budgetMb: 4e3, agent: "amber" }, { id: "q2", command: "bun test", description: "Run the test suite", weight: "light", cwd: "/", sessionID: "ses_2", state: "queued", queuedAt: minutes(1), startedAt: null, attempts: 0, restored: false, paused: false, peakMb: 0, budgetMb: 1e3, agent: "birch" }],
       recent: [{ id: "q0", description: "Typecheck the board", weight: "light", exitCode: 0, timedOut: false, cancelled: false, ranMs: 3e3, logFile: "", finishedAt: minutes(1), peakMb: 270, overBudget: false, agent: "amber" }]
     }
   };
@@ -70235,7 +70235,8 @@ function Board(props) {
     const open2 = (id, description, sessionID) => openSession(sessionID ?? null, `"${description}" (${id})`, "It was queued before sessions were recorded.");
     const running = () => q2().jobs.filter((job) => job.state === "running").length;
     const tag = (weight) => narrow() ? "" : `[${weight}] `;
-    const room = (prefix, right) => narrow() ? Math.max(4, host.columns() - 8 - prefix.length - right.length) : 60;
+    const room = (prefix, right) => narrow() ? Math.max(4, host.columns() - 9 - prefix.length - right.length) : 60;
+    const mark = (state) => state === "running" ? "\u25B6" : "\u25CB";
     const who = (agent) => agent ? `${agent} \xB7 ` : "";
     return (() => {
       var _el$89 = createElement("box"), _el$90 = createElement("scrollbox"), _el$91 = createElement("box");
@@ -70297,6 +70298,7 @@ function Board(props) {
             })(), null);
             insertNode(_el$97, _el$98);
             setProp(_el$97, "flexShrink", 0);
+            setProp(_el$97, "paddingRight", 1);
             insert(_el$97, () => who(r2.agent), _el$98);
             insert(_el$97, () => age(r2.finishedAt), _el$98);
             effect((_p$) => {
@@ -70319,7 +70321,7 @@ function Board(props) {
           return q2().jobs.toSorted((a, b2) => Number(a.state === "running") - Number(b2.state === "running"));
         },
         children: (job) => (() => {
-          var _el$99 = createElement("box"), _el$100 = createElement("text"), _el$101 = createTextNode(`\u25B6 `), _el$102 = createElement("text");
+          var _el$99 = createElement("box"), _el$100 = createElement("text"), _el$101 = createTextNode(` `), _el$102 = createElement("text");
           insertNode(_el$99, _el$100);
           insertNode(_el$99, _el$102);
           setProp(_el$99, "flexDirection", "row");
@@ -70332,13 +70334,15 @@ function Board(props) {
           setProp(_el$100, "flexGrow", 1);
           setProp(_el$100, "flexShrink", 1);
           setProp(_el$100, "wrapMode", "none");
+          insert(_el$100, () => mark(job.state), _el$101);
           insert(_el$100, () => tag(job.weight), null);
-          insert(_el$100, () => clip(job.description, room(`\u25B6 ${tag(job.weight)}`, `${who(job.agent)}${age(job.startedAt ?? job.queuedAt)}`)), null);
+          insert(_el$100, () => clip(job.description, room(`${mark(job.state)} ${tag(job.weight)}`, `${who(job.agent)}${age(job.startedAt ?? job.queuedAt)}`)), null);
           insert(_el$100, (() => {
             var _c$4 = memo2(() => !!job.paused);
             return () => _c$4() ? " (paused)" : job.restored ? " (resumed)" : "";
           })(), null);
           setProp(_el$102, "flexShrink", 0);
+          setProp(_el$102, "paddingRight", 1);
           insert(_el$102, () => who(job.agent), null);
           insert(_el$102, () => age(job.startedAt ?? job.queuedAt), null);
           effect((_p$) => {
