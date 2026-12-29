@@ -7,6 +7,12 @@ First public release.
 - The web board follows the browser's light or dark setting, live: the board's colors, the page behind it, the scrollbars and
   the sign-in form all switch when the setting does, without a reload. The light palette keeps every text color at 4.5:1 or
   more against its page.
+- The queue schedules smarter: a command that fits starts ahead of one that does not, so a `light` command runs beside a
+  `heavy` one instead of waiting for it, and the machine is not left idle behind a big job. A command starts when a slot
+  is free (`capacity` is now 5: a heavy command and two light ones), enough memory is free, and the memory promised to the
+  running ones leaves room. A running command promises its whole budget at first and what it has actually used once it has
+  run for 15 seconds, so a heavy command that turns out small shares the machine. A command passed over this way waits at
+  most `starveSec` (90) seconds before nothing starts ahead of it any more.
 - In the queue a running command has a filled arrow (▶) and one that waits for its turn an empty circle (○), and the time at the end of each row has a column of padding on its right.
 - `agent_dispatch` starts the new agent on the dispatcher's own model (provider, model and variant), not on whatever default
   OpenCode would pick. If the dispatcher's session does not say, OpenCode chooses as it does for any new session.

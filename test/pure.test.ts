@@ -159,7 +159,8 @@ describe("tools never block", () => {
     const messages: string[] = []
     queue.attach("p", async (_session, text) => void messages.push(text))
     try {
-      const id = queue.runInBackground({ command: "sleep 30", wrapped: "sleep 30", description: "Sleep", weight: "light", cwd: tmpdir(), sessionID: "ses_x", projectID: "p" })
+      // Two heavy jobs never run together, so the second waits (a light one would run beside the first).
+      const id = queue.runInBackground({ command: "sleep 30", wrapped: "sleep 30", description: "Sleep", weight: "heavy", cwd: tmpdir(), sessionID: "ses_x", projectID: "p" })
       const waiting = queue.runInBackground({ command: "sleep 30", wrapped: "sleep 30", description: "Later", weight: "heavy", cwd: tmpdir(), sessionID: "ses_x", projectID: "p" })
       expect(queue.stop(waiting, "p")).toBe("dropped")
       await until(() => messages.some((m) => m.includes("# Queued Command Dropped")))

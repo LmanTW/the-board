@@ -6,6 +6,7 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { createJail, readJail, removeJail, sweepJails } from "./cgroup.js"
 import { fence, formatWake } from "./format.js"
+import { pickNext } from "./schedule.js"
 import { bootId, freeMemoryMb, isAlive, lastCheck, readExit, readProc, readTail, sessionUsage, systemUsage, totalMemoryMb } from "./proc.js"
 
 export { fence, formatWake, freeMemoryMb, systemUsage }
@@ -13,6 +14,7 @@ export { fence, formatWake, freeMemoryMb, systemUsage }
 export type Weight = "light" | "heavy" | "watch"
 
 export type QueueOptions = {
+  /** Total cost of the jobs that run at once. With the default costs: a heavy job and two light ones, or five light ones. */
   capacity: number
   lightCost: number
   heavyCost: number
@@ -33,6 +35,11 @@ export type QueueOptions = {
   hardLimitFactor: number
   /** All jobs together may hold at most this share of the machine's RAM. */
   totalBudgetPercent: number
+  /**
+   * A job that has no room yet lets the ones behind it start first, as long as they fit. Once it has been first in line for
+   * this many seconds, nothing starts before it, so it is not held back for ever. 0 keeps strict order.
+   */
+  starveSec: number
   defaultTimeoutSec: number
   maxTimeoutSec: number
   maxWaitSec: number
@@ -43,7 +50,7 @@ export type QueueOptions = {
 }
 
 export const DEFAULTS: QueueOptions = {
-  capacity: 3,
+  capacity: 5,
   lightCost: 1,
   heavyCost: 3,
   watchCost: 0,
@@ -55,6 +62,7 @@ export const DEFAULTS: QueueOptions = {
   hardLimit: true,
   hardLimitFactor: 1.25,
   totalBudgetPercent: 85,
+  starveSec: 90,
   defaultTimeoutSec: 1800,
   maxTimeoutSec: 7200,
   maxWaitSec: 3600,
@@ -241,6 +249,8 @@ export class CommandQueue {
   private undelivered: Undelivered[] = []
   private wakers = new Map<string, Wake>()
   private killed = new Map<string, Reason>()
+  /** Since when each waiting job has been first in line without room, for the scheduler's fairness limit. */
+  private blockedSince = new Map<string, number>()
   private inflight = new Set<string>()
   private finishers = new Map<string, Finisher>()
   private counter = 0
@@ -652,22 +662,31 @@ export class CommandQueue {
     return memoryLimit(this.options, "budget", weight)
   }
 
-  private canStart(job: Persisted) {
-    if (this.usedCost() + this.cost(job.weight) > this.options.capacity) return false
-    return freeMemoryMb() >= memoryLimit(this.options, "minFree", job.weight)
-  }
-
+  /**
+   * Starts what fits, in queue order, and lets a job that fits go past one that does not (a light command beside a heavy
+   * one). What fits is decided in schedule.ts from the cost slots, the free memory and the memory the running jobs hold.
+   */
   private pump() {
     if (!this.owner) return
     for (;;) {
-      const watcher = this.jobs.find((j) => j.state === "queued" && j.weight === "watch" && this.canStart(j))
-      if (watcher) {
-        this.start(watcher)
-        continue
+      const now = Date.now()
+      const pick = pickNext(this.jobs, {
+        capacity: this.options.capacity,
+        cost: (weight) => this.cost(weight),
+        budgetMb: (weight) => this.budget(weight),
+        minFreeMb: (weight) => memoryLimit(this.options, "minFree", weight),
+        freeMb: freeMemoryMb(),
+        totalBudgetMb: this.totalBudgetMb(),
+        now,
+        starveMs: this.options.starveSec * 1000,
+        blockedSince: this.blockedSince,
+      })
+      if (pick.blocked) {
+        if (!this.blockedSince.has(pick.blocked.id)) this.blockedSince.set(pick.blocked.id, now)
       }
-      const head = this.jobs.find((j) => j.state === "queued" && j.weight !== "watch")
-      if (!head || !this.canStart(head)) break
-      this.start(head)
+      for (const id of [...this.blockedSince.keys()]) if (id !== pick.blocked?.id) this.blockedSince.delete(id)
+      if (!pick.start) break
+      this.start(this.jobs.find((j) => j.id === pick.start!.id)!)
     }
   }
 

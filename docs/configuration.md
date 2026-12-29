@@ -33,9 +33,9 @@ one, the watcher still reports every review and comment from anyone other than y
 
 | Option              | Default                                           | Meaning                                                                          |
 | ------------------- | ------------------------------------------------- | -------------------------------------------------------------------------------- |
-| `capacity`          | `3`                                               | Total cost of the jobs that run at once.                                         |
+| `capacity`          | `5`                                               | Total cost of the jobs that run at once. With the default costs: a heavy job and two light ones, or five light ones. |
 | `lightCost`         | `1`                                               | Cost of a `light` job.                                                           |
-| `heavyCost`         | `3`                                               | Cost of a `heavy` job (with the default capacity, a heavy job runs alone).       |
+| `heavyCost`         | `3`                                               | Cost of a `heavy` job. Two heavy jobs never run together; a heavy one leaves room for two light ones. |
 | `watchCost`         | `0`                                               | Cost of a `watch` job. Watchers take no slot and never wait behind other jobs.  |
 | `minFreePercent`    | `{ light: 6.25, heavy: 37.5, watch: 6.25 }`       | Free memory a job of that weight needs before it starts, as a percentage of the machine's RAM. |
 | `budgetPercent`     | `{ light: 12.5, heavy: 50, watch: 12.5 }`        | Memory a job's processes may use, as a percentage of the machine's RAM. A job over it is killed and reported as such. |
@@ -44,12 +44,31 @@ one, the watcher still reports every review and comment from anyone other than y
 | `hardLimit`         | `true`                                            | Run every job in a cgroup with a memory limit the kernel enforces (see below). `false` leaves only the poll. |
 | `hardLimitFactor`   | `1.25`                                            | The kernel's limit for a job is its budget times this, so the poll catches ordinary overuse first. |
 | `totalBudgetPercent`| `85`                                              | All running jobs together may hold at most this share of the machine's RAM. |
+| `starveSec`         | `90`                                              | How long a job that has no room yet lets the ones behind it go first (see below). `0` keeps strict order. |
 | `defaultTimeoutSec` | `1800`                                            | Timeout of a command that gives none.                                            |
 | `maxTimeoutSec`     | `7200`                                            | Upper limit for any timeout.                                                     |
 | `maxWaitSec`        | `3600`                                            | A job still waiting for a slot after this long is dropped.                       |
 | `maxLogMb`          | `512`                                             | A job whose log grows past this is killed.                                       |
 | `batchMs`           | `3000`                                            | Results and answers for one session that arrive within this long of each other are sent as one message. |
 | `logDir`            | `~/.local/share/opencode/command-queue`           | State file and job logs. Logs are kept for 7 days.                               |
+
+### How the queue picks what runs
+
+Commands start in the order they were queued, but a command that fits goes ahead of one that does not, so the machine is
+not left idle behind a big job: while a `heavy` command runs, `light` ones run beside it, up to `capacity`.
+
+A command starts when all of these hold:
+
+- **A slot is free.** The costs of the running commands plus its own stay within `capacity`. Watchers cost nothing.
+- **Enough memory is free** for its weight (`minFreePercent`).
+- **The memory is promised.** The budgets the running commands hold, plus its own, stay within `totalBudgetPercent` of the
+  RAM. A running command holds its whole budget at first. After 15 seconds it holds what it has actually used (its peak, plus
+  half again, never under 512 MB and never over its budget), so a command that turns out to be small makes room for others.
+  The kernel's limit and the budget check still apply to every command, whatever it was promised.
+- **Alone, it always runs.** Nothing running means nothing to protect.
+
+A command that has no room yet is not passed over for ever: once it has been first in line for `starveSec` seconds, nothing
+starts before it, the running ones finish, and it goes next. The queue panel shows a running command with ▶ and a waiting one with ○.
 
 The memory limits follow the machine's RAM: on a 16 GB machine the defaults are 1 GB, 6 GB and 1 GB free, and 2 GB, 8 GB and
 2 GB of budget, and on a 64 GB machine a heavy job may use 32 GB. Set a percentage for a weight with `minFreePercent` or

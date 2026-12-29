@@ -23,6 +23,7 @@ export function registerQueueTools(editor: Editor, { ctx, queue, projectID, envF
       "exit 0 means the condition is met and the watcher finishes, exit 1 means not yet and the queue checks again, any other exit code is an error and stops the watcher.",
       "Set `timeoutSec` to fit the wait. Stop a job you no longer need with queue_cancel.",
       'Use weight "heavy" for QEMU, full builds, `just test`, `lint_all`; "light" for everything else; "watch" for watchers.',
+      "Light commands run beside a heavy one and start ahead of a heavy one that is waiting for room, so a small command is never held up by a big one; two heavy commands run one after the other.",
       "Each weight has a memory budget (measured across the whole process tree). A command that goes over its",
       "budget is killed and the result says WRONG TIER: then run it again with the heavier weight.",
     ].join(" "),
