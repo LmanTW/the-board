@@ -38,7 +38,7 @@ one, the watcher still reports every review and comment from anyone other than y
 | `heavyCost`         | `3`                                               | Cost of a `heavy` job. Two heavy jobs never run together; a heavy one leaves room for two light ones. |
 | `watchCost`         | `0`                                               | Cost of a `watch` job. Watchers take no slot and never wait behind other jobs.  |
 | `minFreePercent`    | `{ light: 6.25, heavy: 37.5, watch: 6.25 }`       | Free memory a job of that weight needs before it starts, as a percentage of the machine's RAM. |
-| `budgetPercent`     | `{ light: 12.5, heavy: 50, watch: 12.5 }`        | Memory a job's processes may use, as a percentage of the machine's RAM. A job over it is killed and reported as such. |
+| `budgetPercent`     | `{ light: 12.5, heavy: 75, watch: 12.5 }`        | Memory a job's processes may use, as a percentage of the machine's RAM. A job over it is killed and reported as such. |
 | `minFreeMb`         | none                                              | A limit in MB for a weight, instead of its percentage.                           |
 | `budgetMb`          | none                                              | A budget in MB for a weight, instead of its percentage.                          |
 | `hardLimit`         | `true`                                            | Run every job in a cgroup with a memory limit the kernel enforces (see below). `false` leaves only the poll. |
@@ -70,8 +70,12 @@ A command starts when all of these hold:
 A command that has no room yet is not passed over for ever: once it has been first in line for `starveSec` seconds, nothing
 starts before it, the running ones finish, and it goes next. The queue panel shows a running command with ▶ and a waiting one with ○.
 
-The memory limits follow the machine's RAM: on a 16 GB machine the defaults are 1 GB, 6 GB and 1 GB free, and 2 GB, 8 GB and
-2 GB of budget, and on a 64 GB machine a heavy job may use 32 GB. Set a percentage for a weight with `minFreePercent` or
+The memory limits follow the machine's RAM: on a 16 GB machine the defaults are 1 GB, 6 GB and 1 GB free, and 2 GB, 12 GB and
+2 GB of budget, and on a 64 GB machine a heavy job may use 48 GB. A heavy job's budget is large on purpose: it is the job that
+may need most of the machine. The scheduler counts it as holding that whole budget for its first 15 seconds, so a light
+command starts beside a heavy one only once the heavy one has shown what it uses (or when `totalBudgetPercent` leaves room
+for both budgets). The kernel's limit for a job is its budget times `hardLimitFactor`, but never more than
+`totalBudgetPercent` of the RAM. Set a percentage for a weight with `minFreePercent` or
 `budgetPercent`, or a fixed size with `minFreeMb` or `budgetMb`, which wins over the percentage for that weight. All four
 merge with the defaults, so you can set one weight and keep the others.
 

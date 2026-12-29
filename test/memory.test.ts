@@ -5,16 +5,16 @@ import { totalMemoryMb } from "../src/proc.ts"
 const GB = 1024
 
 describe("memoryLimit", () => {
-  test("the defaults are the old limits on a 16 GB machine", () => {
+  test("the defaults on a 16 GB machine", () => {
     expect(memoryLimit(DEFAULTS, "minFree", "light", 16 * GB)).toBe(1024)
     expect(memoryLimit(DEFAULTS, "minFree", "heavy", 16 * GB)).toBe(6144)
     expect(memoryLimit(DEFAULTS, "budget", "light", 16 * GB)).toBe(2048)
-    expect(memoryLimit(DEFAULTS, "budget", "heavy", 16 * GB)).toBe(8192)
+    expect(memoryLimit(DEFAULTS, "budget", "heavy", 16 * GB)).toBe(12288)
   })
 
   test("the limits follow the machine's RAM", () => {
-    expect(memoryLimit(DEFAULTS, "budget", "heavy", 64 * GB)).toBe(32 * GB)
-    expect(memoryLimit(DEFAULTS, "budget", "heavy", 4 * GB)).toBe(2 * GB)
+    expect(memoryLimit(DEFAULTS, "budget", "heavy", 64 * GB)).toBe(48 * GB)
+    expect(memoryLimit(DEFAULTS, "budget", "heavy", 4 * GB)).toBe(3 * GB)
     expect(memoryLimit(DEFAULTS, "minFree", "heavy", 8 * GB)).toBe(3 * GB)
   })
 
@@ -40,5 +40,5 @@ describe("memoryLimit", () => {
 test("the machine's RAM is read from /proc/meminfo", () => {
   const total = totalMemoryMb()
   expect(total === undefined || total > 0).toBe(true)
-  if (total !== undefined) expect(memoryLimit(DEFAULTS, "budget", "heavy")).toBe(Math.round(total / 2))
+  if (total !== undefined) expect(memoryLimit(DEFAULTS, "budget", "heavy")).toBe(Math.round((total * 3) / 4))
 })

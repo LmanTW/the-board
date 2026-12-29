@@ -27,6 +27,8 @@ First public release.
   running ones leaves room. A running command promises its whole budget at first and what it has actually used once it has
   run for 15 seconds, so a heavy command that turns out small shares the machine. A command passed over this way waits at
   most `starveSec` (90) seconds before nothing starts ahead of it any more.
+- A `heavy` command may use 75% of the RAM (it was 50%): 12 GB on a 16 GB machine. The kernel's limit for a job is now capped at
+  `totalBudgetPercent` of the RAM, so the budget times `hardLimitFactor` cannot go past the whole machine.
 - In the queue a running command has a filled arrow (▶) and one that waits for its turn an empty circle (○), and the time at the end of each row has a column of padding on its right.
 - `agent_dispatch` starts the new agent on the dispatcher's own model (provider, model and variant), not on whatever default
   OpenCode would pick. If the dispatcher's session does not say, OpenCode chooses as it does for any new session.

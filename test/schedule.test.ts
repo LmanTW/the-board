@@ -102,6 +102,21 @@ describe("order and fairness", () => {
   })
 })
 
+describe("with the default heavy budget", () => {
+  const GB = 1024
+  // 16 GB machine: heavy budget 75% = 12288, light 12.5% = 2048, total 85% = 13926
+  const big = env({ budgetMb: (w) => ({ light: 2048, heavy: 12 * GB, watch: 2048 })[w], totalBudgetMb: 13926 })
+  test("a light command waits while a young heavy one still holds its whole budget", () => {
+    expect(fits(queued("l"), [running("h", "heavy")], big)).toBe(false)
+  })
+  test("and runs beside it once the heavy one has shown what it uses", () => {
+    const measured = running("h", "heavy", { startedAt: 1_000_000 - 60_000, peakMb: 3 * GB })
+    expect(fits(queued("l"), [measured], big)).toBe(true)
+    const hungry = running("h", "heavy", { startedAt: 1_000_000 - 60_000, peakMb: 11 * GB })
+    expect(fits(queued("l"), [hungry], big)).toBe(false)
+  })
+})
+
 describe("watchers", () => {
   test("go first, take no slot and wait behind nothing", () => {
     const full = [running("h", "heavy"), running("a"), running("b"), queued("c"), queued("w", "watch")]
@@ -122,8 +137,8 @@ describe("in the real queue", () => {
   const job = (weight: "light" | "heavy", command: string, description: string) => ({ command, wrapped: command, description, weight, cwd: tmpdir(), sessionID: "ses_x", projectID: "p" })
 
   test("a light command starts and finishes while a heavy one is still running", async () => {
-    // No free-memory requirement, so the test does not depend on the machine it runs on.
-    const queue = new CommandQueue({ logDir: mkdtempSync(join(tmpdir(), "board-sched-")), minFreeMb: { light: 0, heavy: 0, watch: 0 }, batchMs: 100 })
+    // No free-memory requirement and the whole RAM as the total, so the test does not depend on the machine it runs on.
+    const queue = new CommandQueue({ logDir: mkdtempSync(join(tmpdir(), "board-sched-")), minFreeMb: { light: 0, heavy: 0, watch: 0 }, totalBudgetPercent: 100, batchMs: 100 })
     const messages: string[] = []
     queue.attach("p", async (_session, text) => void messages.push(text))
     try {

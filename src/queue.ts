@@ -54,9 +54,9 @@ export const DEFAULTS: QueueOptions = {
   lightCost: 1,
   heavyCost: 3,
   watchCost: 0,
-  // On a 16 GB machine these are 1 GB and 6 GB free, and 2 GB and 8 GB of budget.
+  // On a 16 GB machine these are 1 GB and 6 GB free, and 2 GB and 12 GB of budget.
   minFreePercent: { light: 6.25, heavy: 37.5, watch: 6.25 },
-  budgetPercent: { light: 12.5, heavy: 50, watch: 12.5 },
+  budgetPercent: { light: 12.5, heavy: 75, watch: 12.5 },
   minFreeMb: {},
   budgetMb: {},
   hardLimit: true,
@@ -700,7 +700,8 @@ export class CommandQueue {
     // The job's processes go into their jail, and are the first the kernel picks if the host runs out of memory anyway. The
     // shell around them stays outside, so it still writes the exit code (137) of a job the kernel killed.
     const budget = this.budget(job.weight)
-    job.hardMb = Math.round(budget * Math.max(1, this.options.hardLimitFactor))
+    // Never above what all jobs together may hold: a heavy budget of 75% times 1.25 would be past the whole machine.
+    job.hardMb = Math.round(Math.min(budget * Math.max(1, this.options.hardLimitFactor), this.totalBudgetMb() ?? Infinity))
     job.jail = this.options.hardLimit ? createJail(job.id, { limitMb: job.hardMb }, this.totalBudgetMb()) : undefined
     if (this.options.hardLimit && !job.jail) this.note("nojail", `no memory jail for ${job.id}: cgroups cannot be written here, so only the poll limits its memory`, 60 * 60_000)
     const child = spawn(
