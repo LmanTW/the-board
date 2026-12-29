@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { createJail, readJail, removeJail, sweepJails } from "./cgroup.js"
 import { fence, formatWake } from "./format.js"
-import { pickNext } from "./schedule.js"
+import { minReserveMb, pickNext } from "./schedule.js"
 import { bootId, freeMemoryMb, isAlive, lastCheck, readExit, readProc, readTail, sessionUsage, systemUsage, totalMemoryMb } from "./proc.js"
 
 export { fence, formatWake, freeMemoryMb, systemUsage }
@@ -218,12 +218,15 @@ function releaseAtExit(file: string, mine: string) {
   })
 }
 
+/** The RAM assumed where the machine's own figure cannot be read (no /proc/meminfo). */
+export const UNKNOWN_RAM_MB = 16384
+
 /** What a weight may use and needs free, in MB: an absolute option wins, else its percentage of the machine's RAM. */
 export function memoryLimit(
   options: Pick<QueueOptions, "minFreePercent" | "budgetPercent" | "minFreeMb" | "budgetMb">,
   kind: "minFree" | "budget",
   weight: Weight,
-  totalMb = totalMemoryMb() ?? 16384,
+  totalMb = totalMemoryMb() ?? UNKNOWN_RAM_MB,
 ) {
   const absolute = kind === "minFree" ? options.minFreeMb[weight] : options.budgetMb[weight]
   if (absolute !== undefined) return absolute
@@ -675,6 +678,7 @@ export class CommandQueue {
         cost: (weight) => this.cost(weight),
         budgetMb: (weight) => this.budget(weight),
         minFreeMb: (weight) => memoryLimit(this.options, "minFree", weight),
+        minReserveMb: minReserveMb(totalMemoryMb() ?? UNKNOWN_RAM_MB),
         freeMb: freeMemoryMb(),
         totalBudgetMb: this.totalBudgetMb(),
         now,

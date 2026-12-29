@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { CommandQueue } from "../src/queue.ts"
-import { fits, pickNext, reserveMb, type SchedEnv, type SchedJob } from "../src/schedule.ts"
+import { fits, minReserveMb, pickNext, reserveMb, type SchedEnv, type SchedJob } from "../src/schedule.ts"
 
 const COST = { light: 1, heavy: 3, watch: 0 }
 const BUDGET = { light: 2000, heavy: 8000, watch: 2000 }
@@ -15,6 +15,7 @@ const env = (over: Partial<SchedEnv> = {}): SchedEnv => ({
   cost: (w) => COST[w],
   budgetMb: (w) => BUDGET[w],
   minFreeMb: (w) => FREE[w],
+  minReserveMb: 512,
   freeMb: 12000,
   totalBudgetMb: 13600,
   now: 1_000_000,
@@ -50,6 +51,14 @@ describe("a light command runs beside a heavy one", () => {
     // 1500 + 2000 + 2000 reserved, and this light's 2000, is 7500 of 8000; with the whole 8000 reserved it would not fit
     expect(fits(queued("l"), [small, running("a"), running("b")], env({ capacity: 9, totalBudgetMb: 8000 }))).toBe(true)
     expect(fits(queued("l"), [{ ...small, peakMb: 0 }, running("a"), running("b")], env({ capacity: 9, totalBudgetMb: 8000 }))).toBe(false)
+  })
+  test("the floor of a measured job is a share of the RAM", () => {
+    expect(minReserveMb(16 * 1024)).toBe(512)
+    expect(minReserveMb(64 * 1024)).toBe(2048)
+    expect(minReserveMb(4 * 1024)).toBe(128)
+    const tiny = running("h", "heavy", { startedAt: 1_000_000 - 60_000, peakMb: 10 })
+    expect(reserveMb(tiny, env({ minReserveMb: minReserveMb(64 * 1024) }))).toBe(2048)
+    expect(reserveMb(tiny, env({ minReserveMb: minReserveMb(4 * 1024) }))).toBe(128)
   })
   test("a young job keeps its whole budget reserved, a measured one never goes under the floor", () => {
     expect(reserveMb(running("h", "heavy"), env())).toBe(8000)

@@ -18,6 +18,8 @@ export type SchedEnv = {
   budgetMb(weight: Weight): number
   /** What must be free for a job of this weight to start. */
   minFreeMb(weight: Weight): number
+  /** The least a measured job keeps reserved, so a job that looks tiny for a moment does not free its whole budget. */
+  minReserveMb: number
   freeMb: number
   /** All running jobs together may hold at most this much. Undefined when the machine's memory is not known. */
   totalBudgetMb: number | undefined
@@ -33,19 +35,21 @@ export type SchedEnv = {
 
 /** A job that has run this long has shown what it uses, so its reservation can shrink toward it. */
 export const MEASURE_AFTER_MS = 15_000
-/** What a measured job still keeps reserved at least, and the headroom over its peak. */
-export const MIN_RESERVE_MB = 512
+/** The headroom a measured job keeps over its peak. */
 export const PEAK_HEADROOM = 1.5
+/** The least a measured job keeps reserved, as a share of the machine's RAM (512 MB on a 16 GB machine). */
+export const MIN_RESERVE_PERCENT = 3.125
+export const minReserveMb = (totalMb: number) => Math.round((totalMb * MIN_RESERVE_PERCENT) / 100)
 
 /**
  * The memory a running job holds back from the others: its whole budget while nothing is known, then its peak with
- * headroom (never more than the budget, never less than a floor). That is what lets a heavy command that turns out to use
+ * headroom (never more than the budget, never less than a floor that is a share of the RAM). That is what lets a heavy command that turns out to use
  * little share the machine, while the kernel limit and the free-memory check still guard the host.
  */
-export function reserveMb(job: SchedJob, env: Pick<SchedEnv, "budgetMb" | "now">) {
+export function reserveMb(job: SchedJob, env: Pick<SchedEnv, "budgetMb" | "now" | "minReserveMb">) {
   const budget = env.budgetMb(job.weight)
   if (job.startedAt === null || env.now - job.startedAt < MEASURE_AFTER_MS || job.peakMb <= 0) return budget
-  return Math.min(budget, Math.max(Math.ceil(job.peakMb * PEAK_HEADROOM), MIN_RESERVE_MB))
+  return Math.min(budget, Math.max(Math.ceil(job.peakMb * PEAK_HEADROOM), env.minReserveMb))
 }
 
 /** Whether the job could start right now next to the running ones. */

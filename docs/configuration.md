@@ -63,7 +63,7 @@ A command starts when all of these hold:
 - **Enough memory is free** for its weight (`minFreePercent`).
 - **The memory is promised.** The budgets the running commands hold, plus its own, stay within `totalBudgetPercent` of the
   RAM. A running command holds its whole budget at first. After 15 seconds it holds what it has actually used (its peak, plus
-  half again, never under 512 MB and never over its budget), so a command that turns out to be small makes room for others.
+  half again, never under 3% of the RAM and never over its budget), so a command that turns out to be small makes room for others.
   The kernel's limit and the budget check still apply to every command, whatever it was promised.
 - **Alone, it always runs.** Nothing running means nothing to protect.
 
