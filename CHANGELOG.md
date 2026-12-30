@@ -10,6 +10,10 @@ First public release.
 - The web board follows the browser's light or dark setting, live: the board's colors, the page behind it, the scrollbars and
   the sign-in form all switch when the setting does, without a reload. The light palette keeps every text color at 4.5:1 or
   more against its page.
+- The wording follows OpenCode's across the board, not only in the account dialogs: menu items are short and sentence case without articles
+  ("Copy title", "Go to session", "Open PR in browser", "Delete task", "Remove account"), toasts have no final period, and palette commands are
+  grouped under "Board" instead of each title starting with "Board:" ("Switch project", "Show roadmap", "Close board"). Dialog titles are bold
+  with `esc` at the right, and the project switcher's footer action is lowercase ("accounts  ctrl+a").
 - The account dialogs are laid out like OpenCode's own account list: a title with `esc`, a search box, "Add account" first and the accounts under a
   "Connected accounts" heading (select options take an optional `category`). The account in use has OpenCode's small square in the margin.
   Labels no longer end in "…" ("Add account", "All accounts", "Other"), as OpenCode's do not.

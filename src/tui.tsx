@@ -60,7 +60,7 @@ export default Plugin.define({
       commands: [
         {
           id: "the-board.open",
-          title: "Open the board",
+          title: "Open board",
           group: "Board",
           slash: { name: "board" },
           palette: true,

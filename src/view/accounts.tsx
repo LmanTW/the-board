@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/solid */
+import { TextAttributes } from "@opentui/core"
 import { createSignal, For } from "solid-js"
 import type { PublicAccount } from "../forge/accounts.js"
 import type { BoardHost, SelectOption } from "./host.js"
@@ -67,7 +68,7 @@ export function createAccounts(input: { host: BoardHost; resetKeys: () => void }
         () => (
           <box flexDirection="column" paddingLeft={2} paddingRight={2} paddingBottom={1}>
             <box flexDirection="row" justifyContent="space-between">
-              <text fg={theme.text.base} wrapMode="none" flexShrink={1}>{title}</text>
+              <text attributes={TextAttributes.BOLD} fg={theme.text.base} wrapMode="none" flexShrink={1}>{title}</text>
               <text fg={theme.text.muted} flexShrink={0}>esc</text>
             </box>
             <text fg={theme.text.muted} wrapMode="word">
@@ -112,7 +113,7 @@ export function createAccounts(input: { host: BoardHost; resetKeys: () => void }
         () => (
           <box flexDirection="column" paddingLeft={2} paddingRight={2} paddingBottom={1}>
             <box flexDirection="row" justifyContent="space-between">
-              <text fg={theme.text.base} wrapMode="none" flexShrink={1}>{title}</text>
+              <text attributes={TextAttributes.BOLD} fg={theme.text.base} wrapMode="none" flexShrink={1}>{title}</text>
               <text fg={theme.text.muted} flexShrink={0}>esc</text>
             </box>
             <For each={lines}>
@@ -158,7 +159,7 @@ export function createAccounts(input: { host: BoardHost; resetKeys: () => void }
     toast("Checking", "info")
     try {
       const added = await api.addAccount({ kind, host: hostName, token })
-      toast(`Signed in as ${added.login}.`, "success")
+      toast(`Signed in as ${added.login}`, "success")
       return true
     } catch (error) {
       toast(message(error), "error")
@@ -202,7 +203,7 @@ export function createAccounts(input: { host: BoardHost; resetKeys: () => void }
       title: "Sign in",
       options: [
         ...(importable ? [{ title: `Import ${tool} login`, value: "import" as const }] : []),
-        { title: "Paste a token", value: "paste" },
+        { title: "Paste token", value: "paste" },
         { title: "Open token page", value: "open" },
       ] as SelectOption<"import" | "paste" | "open">[],
     })
@@ -211,7 +212,7 @@ export function createAccounts(input: { host: BoardHost; resetKeys: () => void }
       toast("Checking", "info")
       try {
         const added = await api.importAccount({ kind, host: hostName })
-        toast(`Signed in as ${added.login}.`, "success")
+        toast(`Signed in as ${added.login}`, "success")
       } catch (error) {
         toast(message(error), "error")
       }
@@ -238,11 +239,11 @@ export function createAccounts(input: { host: BoardHost; resetKeys: () => void }
     const choice = await host.dialogs.select<"use" | "default" | "unpin" | "token" | "remove">({
       title: `${account.login}@${account.host}`,
       options: [
-        { title: "Use in this project", value: "use", disabled: here && account.pinned },
-        { title: "Use default here", value: "unpin", disabled: !account.pinned },
+        { title: "Use in project", value: "use", disabled: here && account.pinned },
+        { title: "Use default", value: "unpin", disabled: !account.pinned },
         { title: "Make default", value: "default", disabled: account.default || account.source === "env" },
         { title: "Replace token", value: "token", disabled: account.source === "env" },
-        { title: "Remove", value: "remove", disabled: account.source === "env" },
+        { title: "Remove account", value: "remove", disabled: account.source === "env" },
       ],
     })
     // Escape in a menu goes back to the list, not out of the screen.
@@ -253,7 +254,7 @@ export function createAccounts(input: { host: BoardHost; resetKeys: () => void }
       else if (choice === "default") await api.setDefaultAccount({ id: account.id })
       else if (choice === "remove") {
         await api.removeAccount({ id: account.id })
-        toast(`Removed ${account.login}.`, "success")
+        toast(`Removed ${account.login}`, "success")
       } else await addFlow({ kind: account.kind, host: account.host })
     } catch (error) {
       toast(message(error), "error")

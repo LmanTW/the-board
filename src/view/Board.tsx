@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import { RGBA } from "@opentui/core"
+import { RGBA, TextAttributes } from "@opentui/core"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
 import { emptySnapshot, shareStructure, type Snapshot } from "../board.js"
 import { countsOf } from "../sync.js"
@@ -158,13 +158,13 @@ export function Board(props: { host: BoardHost }) {
       return
     }
     if (host.navigation.isShowingSession(sessionID)) {
-      host.toast(`${label} belongs to this session.`)
+      host.toast(`${label} belongs to this session`)
       host.navigation.releaseFocus()
       return
     }
     try {
       if (host.navigation.openSession(sessionID)) host.navigation.releaseFocus()
-      else host.toast("This view cannot open agent sessions.", "warning")
+      else host.toast("This view cannot open agent sessions", "warning")
     } catch (error) {
       host.toast(`Could not open the session: ${message(error)}`, "error")
     }
@@ -190,7 +190,7 @@ export function Board(props: { host: BoardHost }) {
       options: [
         { title: "Cancel", value: "cancel" },
         {
-          title: "Delete the task",
+          title: "Delete task",
           value: "delete",
           description: effects.length ? `also removes ${effects.join(" and ")}; the PRs stay open on their host` : "cannot be undone",
         },
@@ -201,7 +201,7 @@ export function Board(props: { host: BoardHost }) {
       await api.deleteTask({ id: task.id })
       setSelectedTask(undefined)
       load()
-      host.toast(`Deleted "${task.title}".`, "success")
+      host.toast(`Deleted "${task.title}"`, "success")
     } catch (error) {
       host.toast(`Could not delete: ${message(error)}`, "error")
     }
@@ -213,27 +213,27 @@ export function Board(props: { host: BoardHost }) {
     const choice = await host.dialogs.select<string>({
       title: task.title,
       options: [
-        { title: "Copy the title", value: "copy" },
-        { title: "Go to the session", value: "session", disabled: !task.sessionID },
-        ...(archivable ? [{ title: "Archive the task", value: "archive" }] : []),
-        { title: "Delete the task", value: "delete" },
+        { title: "Copy title", value: "copy" },
+        { title: "Go to session", value: "session", disabled: !task.sessionID },
+        ...(archivable ? [{ title: "Archive task", value: "archive" }] : []),
+        { title: "Delete task", value: "delete" },
         ...prs.map((e, index) => ({
-          title: prs.length === 1 ? "Open the PR" : e.pr ? `Open PR #${e.pr}` : `Open PR ${index + 1}`,
+          title: prs.length === 1 ? "Open PR" : e.pr ? `Open PR #${e.pr}` : `Open PR ${index + 1}`,
           value: `pr:${e.url}`,
         })),
       ],
     })
     if (choice === "session") openSession(task.sessionID, "This task")
     else if (choice === "copy") {
-      if (host.navigation.copy(task.title)) host.toast(`Copied "${task.title}".`, "success")
-      else host.toast("Could not copy to the clipboard.", "warning")
+      if (host.navigation.copy(task.title)) host.toast(`Copied "${task.title}"`, "success")
+      else host.toast("Could not copy to the clipboard", "warning")
     } else if (choice === "delete") await deleteTask(task)
     else if (choice === "archive") {
       try {
         await api.archive({ id: task.id })
         setSelectedTask(undefined)
         load()
-        host.toast(`Archived "${task.title}".`, "success")
+        host.toast(`Archived "${task.title}"`, "success")
       } catch (error) {
         host.toast(`Could not archive: ${message(error)}`, "error")
       }
@@ -248,9 +248,9 @@ export function Board(props: { host: BoardHost }) {
     const choice = await host.dialogs.select<"browser" | "session" | "task">({
       title: `${entry.pr ? `#${entry.pr} ` : ""}${entry.title}`,
       options: [
-        { title: "Open the PR in the browser", value: "browser" },
-        { title: "Go to the session", value: "session", disabled: !entry.sessionID },
-        { title: "Reveal the task", value: "task", disabled: !owner },
+        { title: "Open PR in browser", value: "browser" },
+        { title: "Go to session", value: "session", disabled: !entry.sessionID },
+        { title: "Reveal task", value: "task", disabled: !owner },
       ],
     })
     if (choice === "browser") host.navigation.openUrl(entry.url)
@@ -264,7 +264,7 @@ export function Board(props: { host: BoardHost }) {
     return (
       <box flexDirection="column" flexShrink={0}>
         <box flexDirection="row" justifyContent="space-between" gap={2}>
-          <text flexGrow={1} flexShrink={1} wrapMode="word" paddingRight={2} fg={theme.text.base}>
+          <text attributes={TextAttributes.BOLD} flexGrow={1} flexShrink={1} wrapMode="word" paddingRight={2} fg={theme.text.base}>
             {props.q.question}
           </text>
           <text flexShrink={0} paddingLeft={1} paddingRight={1} fg={color("muted")}>
@@ -403,7 +403,7 @@ export function Board(props: { host: BoardHost }) {
       .then((fresh) => {
         const reply = fresh.questions.find((x) => x.id === id)?.thread.filter((m) => m.role === "assistant").at(-1)?.text
         setState({ status: "done", reply: reply ?? "The agent sent no reply." })
-        if (closed) host.toast("The agent replied to your side question.", "success")
+        if (closed) host.toast("The agent replied to your side question", "success")
         load()
       })
       .catch((error) => {
@@ -439,7 +439,7 @@ export function Board(props: { host: BoardHost }) {
     for (;;) {
       const q = find()
       if (!q || q.status !== "pending") {
-        host.toast("That question is no longer waiting.", "warning")
+        host.toast("That question is no longer waiting", "warning")
         return
       }
       const choice = await new Promise<string | undefined>((resolve) => {
@@ -619,32 +619,32 @@ export function Board(props: { host: BoardHost }) {
   host.commands(() => [
     {
       id: "the-board.answer",
-      title: "Board: answer the oldest waiting question",
+      title: "Answer oldest question",
       palette: true,
       run: () => {
         const next = pending().toSorted((a, b) => a.askedAt - b.askedAt)[0]
         if (next) void answerQuestion(next.id)
-        else host.toast("No agent is waiting for you.")
+        else host.toast("No agent is waiting for you")
       },
     },
-    ...(host.projects ? [{ id: "the-board.project", title: "Board: switch project", bind: "ctrl+p", palette: true, run: () => void chooseProject() }] : []),
-    ...(host.signOut ? [{ id: "the-board.signout", title: "Board: sign out", bind: "ctrl+o", palette: true, run: () => host.signOut!() }] : []),
-    { id: "the-board.account", title: "Board: git account", bind: "ctrl+a", palette: true, run: () => void accountsScreen.switchAccount(account()) },
-    { id: "the-board.tab.prs", title: "Board: PRs", bind: "1", run: () => void setTab("prs") },
-    { id: "the-board.tab.questions", title: "Board: Questions", bind: "2", run: () => void setTab("questions") },
-    { id: "the-board.tab.next", title: "Board: next tab", bind: "tab", run: flip },
-    { id: "the-board.tab.right", title: "Board: next tab (right)", bind: "right", hidden: true, run: flip },
-    { id: "the-board.tab.left", title: "Board: previous tab (left)", bind: "left", hidden: true, run: () => cycle(-1) },
-    { id: "the-board.tab.roadmap", title: "Board: Roadmap", bind: "3", run: () => void setTab("roadmap") },
-    { id: "the-board.tab.agents", title: "Board: Agents", bind: "4", run: () => void setTab("agents") },
-    { id: "the-board.agents.up", title: "Board: previous agent", bind: "up", hidden: true, enabled: onAgents, run: () => void moveAgent(-1) },
-    { id: "the-board.agents.down", title: "Board: next agent", bind: "down", hidden: true, enabled: onAgents, run: () => void moveAgent(1) },
-    { id: "the-board.agents.open", title: "Board: go to the selected agent", bind: "return", hidden: true, enabled: onAgents, run: () => void (agents()[agentIndex()] && openAgent(agents()[agentIndex()])) },
-    { id: "the-board.prs.up", title: "Board: previous PR", bind: "up", hidden: true, enabled: onPrs, run: () => void movePr(-1) },
-    { id: "the-board.prs.down", title: "Board: next PR", bind: "down", hidden: true, enabled: onPrs, run: () => void movePr(1) },
+    ...(host.projects ? [{ id: "the-board.project", title: "Switch project", bind: "ctrl+p", palette: true, run: () => void chooseProject() }] : []),
+    ...(host.signOut ? [{ id: "the-board.signout", title: "Sign out", bind: "ctrl+o", palette: true, run: () => host.signOut!() }] : []),
+    { id: "the-board.account", title: "Switch account", bind: "ctrl+a", palette: true, run: () => void accountsScreen.switchAccount(account()) },
+    { id: "the-board.tab.prs", title: "Show PRs", bind: "1", run: () => void setTab("prs") },
+    { id: "the-board.tab.questions", title: "Show questions", bind: "2", run: () => void setTab("questions") },
+    { id: "the-board.tab.next", title: "Next tab", bind: "tab", run: flip },
+    { id: "the-board.tab.right", title: "Next tab", bind: "right", hidden: true, run: flip },
+    { id: "the-board.tab.left", title: "Previous tab", bind: "left", hidden: true, run: () => cycle(-1) },
+    { id: "the-board.tab.roadmap", title: "Show roadmap", bind: "3", run: () => void setTab("roadmap") },
+    { id: "the-board.tab.agents", title: "Show agents", bind: "4", run: () => void setTab("agents") },
+    { id: "the-board.agents.up", title: "Previous agent", bind: "up", hidden: true, enabled: onAgents, run: () => void moveAgent(-1) },
+    { id: "the-board.agents.down", title: "Next agent", bind: "down", hidden: true, enabled: onAgents, run: () => void moveAgent(1) },
+    { id: "the-board.agents.open", title: "Go to selected agent", bind: "return", hidden: true, enabled: onAgents, run: () => void (agents()[agentIndex()] && openAgent(agents()[agentIndex()])) },
+    { id: "the-board.prs.up", title: "Previous PR", bind: "up", hidden: true, enabled: onPrs, run: () => void movePr(-1) },
+    { id: "the-board.prs.down", title: "Next PR", bind: "down", hidden: true, enabled: onPrs, run: () => void movePr(1) },
     {
       id: "the-board.prs.open",
-      title: "Board: open the selected PR",
+      title: "Open selected PR",
       bind: "return",
       hidden: true,
       enabled: onPrs,
@@ -653,11 +653,11 @@ export function Board(props: { host: BoardHost }) {
         if (entry) void pick(entry)
       },
     },
-    { id: "the-board.roadmap.up", title: "Board: previous task", bind: "up", hidden: true, enabled: onRoadmap, run: () => void moveRoadmap(-1) },
-    { id: "the-board.roadmap.down", title: "Board: next task", bind: "down", hidden: true, enabled: onRoadmap, run: () => void moveRoadmap(1) },
+    { id: "the-board.roadmap.up", title: "Previous task", bind: "up", hidden: true, enabled: onRoadmap, run: () => void moveRoadmap(-1) },
+    { id: "the-board.roadmap.down", title: "Next task", bind: "down", hidden: true, enabled: onRoadmap, run: () => void moveRoadmap(1) },
     {
       id: "the-board.roadmap.open",
-      title: "Board: open the selected task",
+      title: "Open selected task",
       bind: "return",
       hidden: true,
       enabled: onRoadmap,
@@ -666,11 +666,11 @@ export function Board(props: { host: BoardHost }) {
         if (row) void pickTask(row.task)
       },
     },
-    { id: "the-board.question.up", title: "Board: previous question", bind: "up", hidden: true, enabled: onQuestions, run: () => void moveSelection(-1) },
-    { id: "the-board.question.down", title: "Board: next question", bind: "down", hidden: true, enabled: onQuestions, run: () => void moveSelection(1) },
+    { id: "the-board.question.up", title: "Previous question", bind: "up", hidden: true, enabled: onQuestions, run: () => void moveSelection(-1) },
+    { id: "the-board.question.down", title: "Next question", bind: "down", hidden: true, enabled: onQuestions, run: () => void moveSelection(1) },
     {
       id: "the-board.question.open",
-      title: "Board: open the selected question",
+      title: "Open selected question",
       bind: "return",
       hidden: true,
       enabled: onQuestions,
@@ -679,7 +679,7 @@ export function Board(props: { host: BoardHost }) {
         if (target) void answerQuestion(target.id)
       },
     },
-    { id: "the-board.close", title: "Board: close", bind: "escape", run: close },
+    { id: "the-board.close", title: "Close board", bind: "escape", run: close },
   ])
   const groups = createMemo(() =>
     snapStates()
@@ -928,7 +928,7 @@ export function Board(props: { host: BoardHost }) {
     } catch (error) {
       return host.toast(`Could not list projects: ${message(error)}`, "error")
     }
-    if (choices.length === 0) return host.toast("The server lists no projects.", "warning")
+    if (choices.length === 0) return host.toast("The server lists no projects", "warning")
     const current = host.directory()
     // The account each project signs in to its host with. A server that cannot say leaves the rows as they were.
     const asides = new Map<string, string | undefined>()
@@ -948,7 +948,7 @@ export function Board(props: { host: BoardHost }) {
         current: choice.directory === current,
         aside: asides.get(choice.directory),
       })),
-      footer: [{ title: "Accounts", bind: "ctrl+a", value: ACCOUNTS }],
+      footer: [{ title: "accounts", bind: "ctrl+a", value: ACCOUNTS }],
     })
     if (picked === ACCOUNTS) return void accountsScreen.switchAccount(account())
     if (!picked || picked === current) return

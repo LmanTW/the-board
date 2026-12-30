@@ -225,6 +225,8 @@ export function createTuiHost(context: Context, sessionID: () => string): BoardH
 const toKeymapCommand = (command: BoardCommand) => ({
   id: command.id,
   title: command.title,
+  // OpenCode groups its palette entries ("Session", "Dialog") instead of prefixing titles; the board's are all "Board".
+  group: "Board",
   bind: command.bind,
   palette: command.palette ? (true as const) : undefined,
   // Not in OpenCode's type, but the board has always passed it and OpenCode keeps such commands out of its listings.
