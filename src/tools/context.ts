@@ -1,4 +1,5 @@
 import type { Plugin } from "@opencode/plugin"
+import type { Context as ForgeContext } from "../forge.js"
 import type { NameStore } from "../names.js"
 import type { CommandQueue, QueueOptions } from "../queue.js"
 import type { QuestionStore } from "../questions.js"
@@ -26,6 +27,8 @@ export type BoardOptions = Partial<QueueOptions> & {
 
 export type Services = {
   ctx: PluginContext
+  /** The accounts the board signs in to git hosts with, and the project they are used for (see forge/accounts.ts). */
+  forge: ForgeContext
   options: BoardOptions
   projectID: string
   queue: CommandQueue

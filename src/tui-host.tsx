@@ -5,7 +5,7 @@ import { spawn } from "node:child_process"
 import { onCleanup, onMount } from "solid-js"
 import type { Snapshot } from "./board.js"
 import { TheBoard } from "./rpc.js"
-import type { BoardApi, BoardCommand, BoardHost, BoardTheme, SelectOption, ToastVariant } from "./view/host.js"
+import type { BoardApi, BoardCommand, BoardHost, BoardTheme, SelectFooter, SelectOption, ToastVariant } from "./view/host.js"
 import { trackSize } from "./view/size.js"
 
 /** What the TUI plugin runtime hands to a plugin (the argument of `setup` and the result of `usePlugin()`). */
@@ -36,6 +36,14 @@ export function boardApi(context: Context, sessionID: () => string): BoardApi {
   }
   return {
     list: () => raw.list({}, where()) as Promise<Snapshot>,
+    accounts: () => raw.accounts({}, where()) as ReturnType<BoardApi["accounts"]>,
+    projectAccounts: (input) => raw.projectAccounts(input, where()) as ReturnType<BoardApi["projectAccounts"]>,
+    addAccount: (input) => raw.addAccount(input, where()) as ReturnType<BoardApi["addAccount"]>,
+    removeAccount: (input) => raw.removeAccount(input, where()),
+    setDefaultAccount: (input) => raw.setDefaultAccount(input, where()),
+    pinAccount: (input) => raw.pinAccount(input, where()),
+    importable: (input) => raw.importable(input, where()) as ReturnType<BoardApi["importable"]>,
+    importAccount: (input) => raw.importAccount(input, where()) as ReturnType<BoardApi["importAccount"]>,
     remove: (input) => raw.remove(input, where()),
     answer: (input) => raw.answer(input, where()),
     dismiss: (input) => raw.dismiss(input, where()),
@@ -125,13 +133,29 @@ export function createTuiHost(context: Context, sessionID: () => string): BoardH
     theme: boardTheme(context),
     toast,
     dialogs: {
-      select: <T extends string>(input: { title: string; options: SelectOption<T>[]; size?: "medium" | "large" }) =>
-        context.ui.dialog.select<T>({
+      select: <T extends string>(input: { title: string; options: SelectOption<T>[]; size?: "medium" | "large"; footer?: SelectFooter<T>[]; placeholder?: string }) => {
+        // OpenCode's dialog keeps itself open when a footer action runs and does not resolve, so the action closes it and answers for it.
+        let answer: (value: T | undefined) => void = () => {}
+        const picked = new Promise<T | undefined>((resolve) => (answer = resolve))
+        const shown = context.ui.dialog.select<T>({
           title: input.title,
-          // OpenCode marks the option in effect itself, from `current`; a path or an id is a description to it.
-          options: input.options.map((option) => ({ title: option.title, value: option.value, description: option.description, disabled: option.disabled })),
+          placeholder: input.placeholder,
+          // OpenCode marks the option in effect itself, from `current`; a path or an id is a description to it, and its `footer` is the text at the right of the row.
+          options: input.options.map((option) => ({ title: option.title, value: option.value, description: option.description, footer: option.aside, disabled: option.disabled })),
           current: input.options.find((option) => option.current)?.value,
-        }),
+          actions: input.footer?.map((action) => ({
+            bind: action.bind,
+            title: action.title,
+            selection: "none" as const,
+            onTrigger: () => {
+              context.ui.dialog.clear()
+              answer(action.value)
+            },
+          })),
+        })
+        void shown.then(answer, () => answer(undefined))
+        return picked
+      },
       show(render, onClose, options) {
         context.ui.dialog.set({ size: options?.size ?? "large", centered: options?.centered })
         context.ui.dialog.show(render, onClose)

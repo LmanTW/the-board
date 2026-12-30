@@ -7,6 +7,17 @@ First public release.
 - The web board follows the browser's light or dark setting, live: the board's colors, the page behind it, the scrollbars and
   the sign-in form all switch when the setting does, without a reload. The light palette keeps every text color at 4.5:1 or
   more against its page.
+- Git hosts are used through their APIs, not the `gh` and `glab` CLIs, which are no longer needed. The board has a list of git
+  accounts that a person manages on the board itself (press `a`, in the terminal panel and on the web page): add one for GitHub
+  or GitLab (`github.com`, GitHub Enterprise or a self-hosted GitLab) by pasting a token into a masked field or importing the
+  login of an installed `gh` or `glab`; the host checks the token and says whose it is. Each host has a default account, and
+  each project can use another one on a host, so a personal and a work login can share a machine. The screen says which scopes a
+  token needs and offers the page that makes one. A token is saved in a file only its owner can read, is sent only to its own
+  host (a redirect to another host is not followed), never comes back out of the board's API, and is kept from agents: the
+  guard rejects commands that read the accounts file or ask a CLI for its token. `GITHUB_TOKEN` and `GITLAB_TOKEN` (and
+  `THE_BOARD_TOKEN_<HOST>`) still work when no account was added. A token a host refuses is marked on the list, and another
+  account on that host is used meanwhile. `pr_create` now reads the repository and branch from git and opens the request
+  through the API. The web page warns before a token is sent over a connection that is not private (http from another machine).
 - Fixed: results of queued commands (failed, killed and successful alike) could stop reaching the agents of a project. A
   project can have several plugin instances at once (its main folder and each worktree are separate locations of the one
   project), but the queue kept one wake-up hook per project, the last to load. When OpenCode evicted that instance after an

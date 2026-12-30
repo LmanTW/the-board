@@ -3,6 +3,7 @@ import { RGBA } from "@opentui/core"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
 import { emptySnapshot, shareStructure, type Snapshot } from "../board.js"
 import { countsOf } from "../sync.js"
+import { createAccounts } from "./accounts.js"
 import { buildRoadmap } from "../roadmap.js"
 import { isActive, lastSeen } from "../agents.js"
 import { canArchive, deletionScope, TASK_STATUSES, type Task } from "../tasks.js"
@@ -329,6 +330,8 @@ export function Board(props: { host: BoardHost }) {
     { id: "the-board.dialog.down", bind: "down", hidden: true, dialog: true, enabled: () => !!dialogKeys()?.down, run: () => void dialogKeys()?.down?.() },
     { id: "the-board.dialog.enter", bind: "return", hidden: true, dialog: true, enabled: () => !!dialogKeys()?.enter, run: () => void dialogKeys()?.enter?.() },
   ])
+  // The accounts the board signs in to git hosts with, and which one this project uses on each host.
+  const accountsScreen = createAccounts({ host, resetKeys: () => setDialogKeys(undefined) })
   const askAgent = async (q: Parameters<typeof QuestionHeader>[0]["q"], id: string, text: string) => {
     type State = { status: "waiting" } | { status: "done"; reply: string } | { status: "error"; message: string }
     const [state, setState] = createSignal<State>({ status: "waiting" })
@@ -617,6 +620,7 @@ export function Board(props: { host: BoardHost }) {
         else host.toast("No agent is waiting for you.")
       },
     },
+    { id: "the-board.accounts", title: "Board: git accounts", bind: "a", palette: true, run: () => void accountsScreen.open() },
     { id: "the-board.tab.prs", title: "Board: PRs", bind: "1", run: () => void setTab("prs") },
     { id: "the-board.tab.questions", title: "Board: Questions", bind: "2", run: () => void setTab("questions") },
     { id: "the-board.tab.next", title: "Board: next tab", bind: "tab", run: flip },

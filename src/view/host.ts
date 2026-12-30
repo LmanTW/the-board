@@ -1,4 +1,6 @@
 import type { RGBA } from "@opentui/core"
+import type { ProjectAccountRow } from "./project-accounts.js"
+import type { PublicAccount as AccountRow } from "../forge/accounts.js"
 import type { JSX } from "@opentui/solid"
 import type { Snapshot } from "../board.js"
 
@@ -23,6 +25,19 @@ export interface BoardApi {
   archive(input: { id: string }): Promise<unknown>
   deleteTask(input: { id: string }): Promise<unknown>
   btw(input: { id: string; text: string }): Promise<unknown>
+  /** The accounts the board signs in to git hosts with, as this project sees them. Never a token. */
+  accounts(): Promise<{ accounts: AccountRow[] }>
+  /** Adds an account: the host checks the token and says whose it is. A token that does not work is refused with the host's reason. */
+  addAccount(input: { kind: "github" | "gitlab"; host: string; token: string }): Promise<{ id: string; login: string }>
+  removeAccount(input: { id: string }): Promise<unknown>
+  setDefaultAccount(input: { id: string }): Promise<unknown>
+  /** This project uses the account on its host. An empty `id` and a `host` go back to the host's default. */
+  pinAccount(input: { id: string; host?: string }): Promise<unknown>
+  /** Whether an installed gh or glab is signed in to the host, so its login can be imported. */
+  importable(input: { kind: "github" | "gitlab"; host: string }): Promise<{ available: boolean }>
+  importAccount(input: { kind: "github" | "gitlab"; host: string }): Promise<{ id: string; login: string }>
+  /** For each project, the account it signs in to its git host with, shown at the right of its row in the project switcher. Never a token. */
+  projectAccounts(input: { projects: { id: string; directory: string }[] }): Promise<{ rows: ProjectAccountRow[] }>
   /** Calls `listener` when the server says the board changed. Returns the unsubscribe function. */
   onUpdated(listener: () => void): () => void
 }
@@ -54,6 +69,16 @@ export interface DialogTheme {
 
 export type ToastVariant = "success" | "warning" | "error" | "info"
 
+/**
+ * An action on the footer row of a select dialog, with the key that runs it, like "connect provider  ctrl+a" under OpenCode's model
+ * list. Picking it resolves the dialog with its `value`. A binding is written like "ctrl+a": a plain letter would go into the search box.
+ */
+export interface SelectFooter<T> {
+  title: string
+  bind: string
+  value: T
+}
+
 export interface SelectOption<T> {
   title: string
   value: T
@@ -67,6 +92,8 @@ export interface SelectOption<T> {
   descriptionIsLabel?: boolean
   /** Marks the option that is in effect now with a ● in front of it. */
   current?: boolean
+  /** Muted text at the right end of the row (the account a project signs in with, for example). Searchable. */
+  aside?: string
 }
 
 export interface DialogOptions {
@@ -76,7 +103,14 @@ export interface DialogOptions {
 
 export interface BoardDialogs {
   /** A list the user picks one entry from. Resolves undefined when dismissed. */
-  select<T extends string>(input: { title: string; options: SelectOption<T>[]; size?: "medium" | "large" }): Promise<T | undefined>
+  select<T extends string>(input: {
+    title: string
+    options: SelectOption<T>[]
+    size?: "medium" | "large"
+    footer?: SelectFooter<T>[]
+    /** When set the dialog has a search box with this placeholder, and the list narrows to the rows that match what is typed. */
+    placeholder?: string
+  }): Promise<T | undefined>
   /** Shows custom content. `onClose` runs when the host dismisses it (Escape, clicking outside). */
   show(render: () => JSX.Element, onClose: () => void, options?: DialogOptions): void
   clear(): void
@@ -134,6 +168,11 @@ export interface BoardHost {
   touch(): boolean
   /** Whether the board is on screen. Reactive. While it is not, the view neither polls nor reloads. Leave it out when it always is. */
   visible?(): boolean
+  /**
+   * True when what is typed here travels over a connection anyone on the network could read (a web page on plain http that is not
+   * on this machine). The accounts screen warns before it asks for a token. Leave it out when the connection is private, as the TUI's is.
+   */
+  insecure?(): boolean
   /** Renders markdown. A host without syntax highlighting shows the text as it is. */
   Markdown(props: { content: string; streaming?: boolean }): JSX.Element
 }

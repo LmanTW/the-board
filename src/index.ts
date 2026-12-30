@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url"
 import { Plugin } from "@opencode/plugin"
 import { projectEnvFile, queueSingleton } from "./queue.js"
 import { ToolTracker } from "./busy.js"
-import { RAW_PR_MESSAGE, rawPrCommand } from "./guard.js"
+import { RAW_PR_MESSAGE, TOKEN_MESSAGE, rawPrCommand, readsToken } from "./guard.js"
 import { createSyncPr } from "./tools/sync.js"
 import { PrWatchers, SnapshotStore } from "./pr-watchers.js"
 import { registerAskTool } from "./tools/ask.js"
@@ -22,6 +22,11 @@ import { diffParts } from "./sync-server.js"
 import { splitSnapshot } from "./sync.js"
 import { TaskStore, deletionScope, normalizeTaskId, roadmapReminder, staleTasks } from "./tasks.js"
 import { installBoardRoute } from "./web/serve-hook.js"
+import { accountStoreSingleton } from "./forge/accounts.js"
+import { gitOrigin, verifyToken } from "./forge.js"
+import { accountsForProjects, cachedOrigins } from "./forge/project-accounts.js"
+import { isAbsolute } from "node:path"
+import { existsSync } from "node:fs"
 
 // The board's rules live in AGENTS.md, the same file an agent reads in the repository. OpenCode
 // loads a project's AGENTS.md by itself, so the context hook below injects ours only when the
@@ -35,6 +40,9 @@ export default Plugin.define({
     const options = ctx.options as BoardOptions
     const projectID = ctx.location.project.id
     const queue = queueSingleton(options)
+    const accounts = accountStoreSingleton()
+    // A PR is read and written as an account of its host: the one this project was pinned to, else the host's default.
+    const forge = { accounts, projectID }
     const store = new BoardStore(ctx.storage, `board/${projectID}`)
     const questions = new QuestionStore(ctx.storage, `questions/${projectID}`)
     const tasks = new TaskStore(ctx.storage, `tasks/${projectID}`)
@@ -80,6 +88,9 @@ export default Plugin.define({
       }
     }
 
+    // Each folder's git remote is read at most once a minute: the project switcher asks about every project each time it opens.
+    const originOf = cachedOrigins(gitOrigin)
+
     const registration = await ctx.rpc.register(TheBoard, {
       list: () => board(),
       // Only what the caller asked for and does not already hold, so a reload that changes nothing sends almost nothing.
@@ -118,6 +129,45 @@ export default Plugin.define({
         if (!(await tasks.remove(id, { force: true }))) throw new Error(`unknown task "${id}"`)
         notify()
         return {}
+      },
+      accounts: async () => ({ accounts: accounts.list(projectID) }),
+      addAccount: async (input) => {
+        const { kind, host, token } = input as { kind: "github" | "gitlab"; host: string; token: string }
+        const clean = host.trim().toLowerCase()
+        // The host says who the token belongs to, or refuses it: a token that does not work is never saved.
+        const login = await verifyToken(kind, clean, token.trim())
+        return { id: accounts.add({ kind, host: clean, login, token }), login }
+      },
+      projectAccounts: async (input) => {
+        const { projects } = input as { projects: { id: string; directory: string }[] }
+        // Only folders that exist are asked about: git runs in them, and nothing else is read.
+        const known = projects.filter((p) => isAbsolute(p.directory) && existsSync(p.directory)).slice(0, 200)
+        return { rows: await accountsForProjects({ accounts, projects: known, originOf, gitlabHosts: options.gitlabHosts }) }
+      },
+      removeAccount: async (input) => {
+        accounts.remove((input as { id: string }).id)
+        return {}
+      },
+      setDefaultAccount: async (input) => {
+        accounts.setDefault((input as { id: string }).id)
+        return {}
+      },
+      pinAccount: async (input) => {
+        const { id, host } = input as { id: string; host?: string }
+        accounts.pin(projectID, id || null, host)
+        return {}
+      },
+      importable: async (input) => {
+        const { kind, host } = input as { kind: "github" | "gitlab"; host: string }
+        return { available: !!(await accounts.importable(host.trim().toLowerCase(), kind)) }
+      },
+      importAccount: async (input) => {
+        const { kind, host } = input as { kind: "github" | "gitlab"; host: string }
+        const clean = host.trim().toLowerCase()
+        const token = await accounts.importable(clean, kind)
+        if (!token) throw new Error(`There is no gh or glab login for ${clean} to import.`)
+        const login = await verifyToken(kind, clean, token)
+        return { id: accounts.add({ kind, host: clean, login, token }), login }
       },
       dismiss: async (input) => {
         const closed = await questions.close((input as { id: string }).id, { status: "dismissed" })
@@ -166,6 +216,8 @@ export default Plugin.define({
     })
     const notify = () => void registration.events.emit("updated", {})
     queue.listeners.add(notify)
+    // An account added, removed or refused refreshes every open board of this project.
+    const stopAccounts = accounts.onChange(notify)
 
     const tracker = new ToolTracker()
     const inToolCall = (sessionID: string) => tracker.busy(sessionID)
@@ -243,11 +295,12 @@ export default Plugin.define({
       } catch {}
     })()
 
-    const syncPr = createSyncPr({ store, tasks, notify })
+    const syncPr = createSyncPr({ store, tasks, notify, forge })
     // Every PR on the board is watched until it is merged or closed (see pr-watchers.ts). What happens to it is delivered
     // through the queue, which merges everything for one session into one prompt.
     const snapshots = new SnapshotStore(ctx.storage, `pr-snapshots/${projectID}`)
     const prWatchers = new PrWatchers({
+      forge,
       entries: () => store.list(),
       snapshots,
       deliver: (item) => queue.deliver({ ...item, projectID }),
@@ -262,9 +315,11 @@ export default Plugin.define({
       ctx.tool.hook("execute.before", (event) => {
         const command = (event.input as { command?: unknown } | undefined)?.command
         if (typeof command === "string" && rawPrCommand(command)) throw new Error(RAW_PR_MESSAGE)
+        if (typeof command === "string" && readsToken(command)) throw new Error(TOKEN_MESSAGE)
       }),
       ctx.shell.hook("create.before", (event) => {
         if (rawPrCommand(event.command)) throw new Error(RAW_PR_MESSAGE)
+        if (readsToken(event.command)) throw new Error(TOKEN_MESSAGE)
       }),
     ])
 
@@ -320,7 +375,7 @@ export default Plugin.define({
       })
       .catch(() => undefined)
 
-    const services: Services = { ctx, options, projectID, queue, store, questions, tasks, names, envFile, notify, sessionInfo }
+    const services: Services = { ctx, forge, options, projectID, queue, store, questions, tasks, names, envFile, notify, sessionInfo }
     await ctx.tool.transform((editor) => {
       registerTaskTools(editor, services)
       registerPrTools(editor, services, syncPr, prWatchers)
@@ -344,6 +399,7 @@ export default Plugin.define({
       void naming?.dispose()
       void keepName?.dispose()
       queue.listeners.delete(notify)
+      stopAccounts()
       detach()
       void registration.dispose()
     }

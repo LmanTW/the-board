@@ -339,6 +339,52 @@ const syncOutput = {
   additionalProperties: false,
 } as const
 
+// The accounts the board signs in to git hosts with. A token goes in with `addAccount` and never comes back out: nothing here, and
+// nothing in the snapshot, carries one.
+const account = {
+  type: "object",
+  properties: {
+    id: { type: "string" },
+    kind: { enum: ["github", "gitlab"] },
+    host: { type: "string" },
+    login: { type: "string" },
+    addedAt: { type: "number" },
+    default: { type: "boolean" },
+    pinned: { type: "boolean" },
+    source: { enum: ["saved", "env"] },
+    refused: { type: "boolean" },
+  },
+  required: ["id", "kind", "host", "login", "addedAt", "default", "pinned", "source", "refused"],
+  additionalProperties: false,
+} as const
+
+const accountList = {
+  type: "object",
+  properties: { accounts: { type: "array", items: account } },
+  required: ["accounts"],
+  additionalProperties: false,
+} as const
+
+const projectAccountRow = {
+  type: "object",
+  properties: {
+    directory: { type: "string" },
+    host: { type: ["string", "null"] },
+    kind: { enum: ["github", "gitlab", null] },
+    login: { type: ["string", "null"] },
+    state: { enum: ["account", "none", "no-remote"] },
+  },
+  required: ["directory", "host", "kind", "login", "state"],
+  additionalProperties: false,
+} as const
+
+const accountId = {
+  type: "object",
+  properties: { id: { type: "string" } },
+  required: ["id"],
+  additionalProperties: false,
+} as const
+
 export const TheBoard = Rpc.define({
   id: "the-board",
   methods: {
@@ -364,6 +410,43 @@ export const TheBoard = Rpc.define({
       output: none,
     },
     dismiss: { input: idOnly, output: none },
+    accounts: { input: none, output: accountList },
+    // Verifies the token with the host first, then saves the account under the login the host reports.
+    addAccount: {
+      input: {
+        type: "object",
+        properties: { kind: { enum: ["github", "gitlab"] }, host: { type: "string" }, token: { type: "string" } },
+        required: ["kind", "host", "token"],
+        additionalProperties: false,
+      },
+      output: { type: "object", properties: { id: { type: "string" }, login: { type: "string" } }, required: ["id", "login"], additionalProperties: false },
+    },
+    // For the project switcher: which account each project would sign in with. Only logins and host names, never a token.
+    projectAccounts: {
+      input: {
+        type: "object",
+        properties: { projects: { type: "array", maxItems: 200, items: { type: "object", properties: { id: { type: "string" }, directory: { type: "string" } }, required: ["id", "directory"], additionalProperties: false } } },
+        required: ["projects"],
+        additionalProperties: false,
+      },
+      output: { type: "object", properties: { rows: { type: "array", items: projectAccountRow } }, required: ["rows"], additionalProperties: false },
+    },
+    removeAccount: { input: accountId, output: none },
+    setDefaultAccount: { input: accountId, output: none },
+    // This project uses the account on its host. An empty id goes back to the host's default; `host` says which one then.
+    pinAccount: {
+      input: { type: "object", properties: { id: { type: "string" }, host: { type: "string" } }, required: ["id"], additionalProperties: false },
+      output: none,
+    },
+    // The token an installed gh or glab holds for a host, only as a yes or no: whether there is one to import.
+    importable: {
+      input: { type: "object", properties: { kind: { enum: ["github", "gitlab"] }, host: { type: "string" } }, required: ["kind", "host"], additionalProperties: false },
+      output: { type: "object", properties: { available: { type: "boolean" } }, required: ["available"], additionalProperties: false },
+    },
+    importAccount: {
+      input: { type: "object", properties: { kind: { enum: ["github", "gitlab"] }, host: { type: "string" } }, required: ["kind", "host"], additionalProperties: false },
+      output: { type: "object", properties: { id: { type: "string" }, login: { type: "string" } }, required: ["id", "login"], additionalProperties: false },
+    },
     archive: { input: idOnly, output: none },
     deleteTask: { input: idOnly, output: none },
     clear: {

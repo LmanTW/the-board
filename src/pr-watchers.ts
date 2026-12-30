@@ -1,5 +1,6 @@
 import { JsonStore, type Storage } from "./json-store.js"
-import { login, parsePr, pollPr, type PrRef } from "./forge.js"
+import { login, parsePr, pollPr, type Context as ForgeContext } from "./forge.js"
+import type { PrRef } from "./github.js"
 import { describeEvents, next, type Poll, type Snapshot } from "./pr-watcher.js"
 import type { Entry } from "./store.js"
 import type { StateID } from "./states.js"
@@ -23,6 +24,8 @@ export class SnapshotStore extends JsonStore<SnapshotMap> {
 type SyncResult = { auto?: string }
 
 export type WatcherDeps = {
+  /** The accounts the PRs are read with. */
+  forge: ForgeContext
   entries: () => Promise<Entry[]>
   snapshots: SnapshotStore
   /** Puts the message on its way to the session. The queue merges it with anything else waiting for that session. */
@@ -117,7 +120,7 @@ export class PrWatchers {
     if ((this.due.get(url) ?? 0) > now) return false
     let poll: Poll
     try {
-      poll = await (this.deps.poll ?? ((u) => pollPr(parsePr(u))))(url)
+      poll = await (this.deps.poll ?? ((u) => pollPr(this.deps.forge, parsePr(u))))(url)
     } catch {
       const count = (failed?.count ?? 0) + 1
       this.failures.set(url, { count, next: now + Math.min(5 * 60_000, 30_000 * 2 ** Math.min(count, 4)) })
@@ -127,7 +130,7 @@ export class PrWatchers {
     this.due.set(url, now + this.interval(url, now))
     const ref = parsePr(url)
     const account = `${ref.kind}:${ref.host}`
-    if (!this.me.has(account)) this.me.set(account, await (this.deps.me ?? login)(ref).catch(() => ""))
+    if (!this.me.has(account)) this.me.set(account, await (this.deps.me ?? ((r) => login(this.deps.forge, r)))(ref).catch(() => ""))
 
     const result = next(known[url], poll, this.me.get(account) ?? "")
     const ended = poll.snapshot.state !== "OPEN"

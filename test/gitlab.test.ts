@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test"
 import { forgeOf, parsePr, remoteHost } from "../src/forge.ts"
-import { rawPrCommand } from "../src/guard.ts"
+import { rawPrCommand, readsToken } from "../src/guard.ts"
 import {
-  closeMr, commentOnMr, conversationsMr, createMr, editMr, jobState, loginGl, mrInfo, parseMr, pollMr, readChecks, readDecision, renderView, replyToDiscussion, viewMr,
-  type Glab,
+  closeMr, commentOnMr, conversationsMr, createMr, editMr, jobState, mrInfo, parseMr, pollMr, readChecks, readDecision, renderView, replyToDiscussion, viewMr, whoAmI,
 } from "../src/gitlab.ts"
+import type { ForgeApi } from "../src/forge/http.ts"
 import { boardState, describe as describePr } from "../src/github.ts"
 import { next } from "../src/pr-watcher.ts"
 
@@ -23,9 +23,29 @@ const mr = (over: Record<string, unknown> = {}) => ({
   discussions: { nodes: [] },
   ...over,
 })
-const answering = (data: unknown): { exec: Glab; calls: string[][] } => {
-  const calls: string[][] = []
-  return { calls, exec: async (args) => (calls.push(args), JSON.stringify(data)) }
+type Call = { type: "graphql"; variables: Record<string, unknown> } | { type: "rest"; method: string; path: string; body?: unknown }
+
+/**
+ * A host that answers every GraphQL query with `data` and every REST call with `rest` (default: `data`), and remembers what it was
+ * asked. A GraphQL answer with `errors` is thrown, as the real client does (see accounts.test.ts).
+ */
+const answering = (data: unknown, rest: unknown = data): { exec: ForgeApi; calls: Call[] } => {
+  const calls: Call[] = []
+  return {
+    calls,
+    exec: {
+      async graphql(_query, variables) {
+        calls.push({ type: "graphql", variables })
+        const errors = (data as { errors?: { message: string }[] })?.errors
+        if (errors?.length) throw new Error(`GitLab: ${errors.map((e) => e.message).join("; ")}`)
+        return data
+      },
+      async rest(method, path, body) {
+        calls.push({ type: "rest", method, path, body })
+        return rest
+      },
+    },
+  }
 }
 const graphql = (merge: unknown) => ({ data: { project: { mergeRequest: merge } } })
 
@@ -112,9 +132,7 @@ describe("mrInfo and the board state", () => {
     expect(info).toMatchObject({ number: 12, title: "feat: add the parser", state: "OPEN", draft: false, mergeable: "MERGEABLE", review: "NONE", head: "feature/parser", base: "main" })
     expect(info.checks).toEqual({ total: 2, pass: 1, fail: 0, pending: 1, approval: 0, failing: [] })
     expect(boardState(info)).toBe("waiting_ci")
-    expect(calls[0].slice(0, 4)).toEqual(["api", "graphql", "--hostname", "gitlab.com"])
-    expect(calls[0]).toContain("path=group/sub/app")
-    expect(calls[0]).toContain("iid=12")
+    expect(calls[0]).toEqual({ type: "graphql", variables: { path: "group/sub/app", iid: "12" } })
   })
   test("conflicts, a failed job, an approval and a merge map to the board's states", async () => {
     const conflicting = await mrInfo(ref(), answering(graphql(mr({ conflicts: true }))).exec)
@@ -232,18 +250,21 @@ describe("viewMr", () => {
 })
 
 describe("writing", () => {
+  const MR = "projects/group%2Fsub%2Fapp/merge_requests/12"
   test("a comment is a note on the merge request, and its link points at it", async () => {
-    const { exec, calls } = answering({ id: 99 })
+    const { exec, calls } = answering({}, { id: 99 })
     expect(await commentOnMr(ref(), "@claude review this pull request.", exec)).toBe(`${URL}#note_99`)
-    expect(calls[0]).toEqual(["api", "--hostname", "gitlab.com", "-X", "POST", "projects/group%2Fsub%2Fapp/merge_requests/12/notes", "-f", "body=@claude review this pull request."])
+    expect(calls).toEqual([{ type: "rest", method: "POST", path: `${MR}/notes`, body: { body: "@claude review this pull request." } }])
   })
   test("a reply goes into the thread, and resolving is a second call", async () => {
-    const { exec, calls } = answering({ id: 7 })
+    const { exec, calls } = answering({}, { id: 7 })
     const reply = await replyToDiscussion(ref(), "b19f8315362fd0d7e3405f2daf9288405b29ec37", "Renamed.", true, exec)
     expect(reply).toEqual({ link: `${URL}#note_7`, resolved: true })
-    expect(calls[0].slice(4, 6)).toEqual(["POST", "projects/group%2Fsub%2Fapp/merge_requests/12/discussions/b19f8315362fd0d7e3405f2daf9288405b29ec37/notes"])
-    expect(calls[1].slice(4, 8)).toEqual(["PUT", "projects/group%2Fsub%2Fapp/merge_requests/12/discussions/b19f8315362fd0d7e3405f2daf9288405b29ec37", "-F", "resolved=true"])
-    const only = answering({ id: 8 })
+    expect(calls).toEqual([
+      { type: "rest", method: "POST", path: `${MR}/discussions/b19f8315362fd0d7e3405f2daf9288405b29ec37/notes`, body: { body: "Renamed." } },
+      { type: "rest", method: "PUT", path: `${MR}/discussions/b19f8315362fd0d7e3405f2daf9288405b29ec37`, body: { resolved: true } },
+    ])
+    const only = answering({}, { id: 8 })
     await replyToDiscussion(ref(), "gid://gitlab/Discussion/b19f8315362fd0d7e3405f2daf9288405b29ec37", "Renamed.", false, only.exec)
     expect(only.calls).toHaveLength(1)
   })
@@ -255,33 +276,43 @@ describe("writing", () => {
   test("edit sends the title and the description, and needs one of them", async () => {
     const { exec, calls } = answering({})
     await editMr(ref(), { title: "  New title ", body: "New body" }, exec)
-    expect(calls[0]).toEqual(["api", "--hostname", "gitlab.com", "-X", "PUT", "projects/group%2Fsub%2Fapp/merge_requests/12", "-f", "title=New title", "-f", "description=New body"])
+    expect(calls).toEqual([{ type: "rest", method: "PUT", path: MR, body: { title: "New title", description: "New body" } }])
     await expect(editMr(ref(), {}, exec)).rejects.toThrow(/pass a title, a body or both/)
     await expect(editMr(ref(), { title: "  " }, exec)).rejects.toThrow(/must not be empty/)
     await expect(editMr(ref(), { title: "a\nb" }, exec)).rejects.toThrow(/single line/)
   })
   test("close posts the comment first and then closes", async () => {
-    const { exec, calls } = answering({ id: 1 })
-    await closeMr(ref(), "Superseded.", exec)
-    expect(calls.map((c) => c[4])).toEqual(["POST", "PUT"])
-    expect(calls[1]).toContain("state_event=close")
+    const { exec, calls } = answering({}, { id: 1 })
+    expect(await closeMr(ref(), "Superseded.", exec)).toBe(URL)
+    expect(calls.map((c) => (c.type === "rest" ? c.method : c.type))).toEqual(["POST", "PUT"])
+    expect(calls[1]).toMatchObject({ path: MR, body: { state_event: "close" } })
     const quiet = answering({})
     await closeMr(ref(), "  ", quiet.exec)
     expect(quiet.calls).toHaveLength(1)
   })
-  test("creating prints the merge request url, and the arguments follow what was asked", async () => {
-    const calls: string[][] = []
-    const exec: Glab = async (args) => (calls.push(args), `Creating merge request...\n\n${URL}\n`)
-    expect(await createMr({ title: "T", body: "B", base: "develop", head: "feature/x", draft: true }, "/work/app", exec)).toBe(URL)
-    expect(calls[0]).toEqual(["mr", "create", "--title", "T", "--description", "B", "--yes", "--target-branch", "develop", "--source-branch", "feature/x", "--draft"])
-    await expect(createMr({ title: "T", body: "B" }, "/work/app", async () => "nothing useful")).rejects.toThrow(/did not print a merge request url/)
+  test("creating asks for the default branch when none is given, and returns the address the host answers with", async () => {
+    const { exec, calls } = answering({}, { default_branch: "main", web_url: URL })
+    expect(await createMr({ title: "T", body: "B" }, { path: "group/sub/app", branch: "feature/x" }, exec)).toBe(URL)
+    expect(calls[0]).toEqual({ type: "rest", method: "GET", path: "projects/group%2Fsub%2Fapp", body: undefined })
+    expect(calls[1]).toEqual({ type: "rest", method: "POST", path: "projects/group%2Fsub%2Fapp/merge_requests", body: { source_branch: "feature/x", target_branch: "main", title: "T", description: "B" } })
   })
-  test("the login is asked once per host", async () => {
-    let asked = 0
-    const exec: Glab = async () => (asked++, "claude-bot")
-    expect(await loginGl("gitlab.test", exec)).toBe("claude-bot")
-    expect(await loginGl("gitlab.test", exec)).toBe("claude-bot")
-    expect(asked).toBe(1)
+  test("the arguments follow what was asked: base, head, and a draft is a title the host reads as one", async () => {
+    const { exec, calls } = answering({}, { web_url: URL })
+    await createMr({ title: "T", body: "B", base: "develop", head: "feature/y", draft: true }, { path: "g/p", branch: "other" }, exec)
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toMatchObject({ body: { source_branch: "feature/y", target_branch: "develop", title: "Draft: T" } })
+    const again = answering({}, { web_url: URL })
+    await createMr({ title: "Draft: T", body: "B", base: "main", draft: true }, { path: "g/p", branch: "x" }, again.exec)
+    expect((again.calls[0] as { body: { title: string } }).body.title).toBe("Draft: T")
+  })
+  test("no branch, no default branch or no address from the host is an error with the way out", async () => {
+    await expect(createMr({ title: "T", body: "B" }, { path: "g/p", branch: undefined }, answering({}).exec)).rejects.toThrow(/pass `head`/)
+    await expect(createMr({ title: "T", body: "B" }, { path: "g/p", branch: "x" }, answering({}, {}).exec)).rejects.toThrow(/default branch/)
+    await expect(createMr({ title: "T", body: "B", base: "main" }, { path: "g/p", branch: "x" }, answering({}, {}).exec)).rejects.toThrow(/did not return/)
+  })
+  test("who the token belongs to is the username the host reports", async () => {
+    expect(await whoAmI(answering({}, { username: "claude-bot" }).exec)).toBe("claude-bot")
+    await expect(whoAmI(answering({}, {}).exec)).rejects.toThrow(/did not say who/)
   })
 })
 
@@ -296,5 +327,24 @@ describe("the guard covers glab too", () => {
   })
   test("leaves diff, checkout, list and unrelated glab commands alone", () => {
     for (const command of ["glab mr diff 3", "glab mr checkout 3", "glab mr list", "glab -R g/p mr list", "glab api user", "glab ci status", "glab issue list", "glab issue note mr"]) expect(rawPrCommand(command)).toBe(false)
+  })
+})
+
+describe("the guard keeps tokens away from agents", () => {
+  test("blocks reading the accounts file and asking a CLI for its token", () => {
+    for (const command of [
+      "cat ~/.local/share/opencode/the-board/accounts.json",
+      "jq . /root/.local/share/opencode/the-board/accounts.json",
+      "gh auth token",
+      "gh auth token --hostname github.example.com",
+      "TOKEN=$(gh auth token) curl -H \"authorization: bearer $TOKEN\" https://api.github.com/user",
+      "glab config get token --host gitlab.com",
+      "glab auth status --show-token",
+      "glab auth status -t",
+    ])
+      expect([command, readsToken(command)]).toEqual([command, true])
+  })
+  test("leaves ordinary git and CLI commands alone", () => {
+    for (const command of ["git status", "gh auth status", "glab auth status", "gh pr diff 3", "glab config get editor", "cat accounts.json", "ls ~/.local/share/opencode"]) expect([command, readsToken(command)]).toEqual([command, false])
   })
 })

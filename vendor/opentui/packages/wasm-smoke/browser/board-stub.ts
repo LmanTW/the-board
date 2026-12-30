@@ -3,6 +3,8 @@
 import { STATES } from "../../../../../src/states.ts"
 import type { Snapshot } from "../../../../../src/board.ts"
 import type { BoardApi } from "../../../../../src/view/host.ts"
+import type { PublicAccount } from "../../../../../src/forge/accounts.ts"
+import type { ProjectAccountRow } from "../../../../../src/view/project-accounts.ts"
 
 const now = Date.now()
 const minutes = (n: number) => now - n * 60_000
@@ -68,6 +70,11 @@ export function createStubApi() {
   const listeners = new Set<() => void>()
   const notify = () => listeners.forEach((listener) => listener())
   const calls: { method: string; input: unknown }[] = []
+  let accounts: PublicAccount[] = [
+    { id: "github:github.com:alma-dev", kind: "github", host: "github.com", login: "alma-dev", addedAt: Date.now() - 9e8, default: true, pinned: false, source: "saved", refused: false },
+    { id: "github:github.com:alma-work", kind: "github", host: "github.com", login: "alma-work", addedAt: Date.now() - 5e8, default: false, pinned: true, source: "saved", refused: false },
+    { id: "gitlab:gitlab.example.org:alma", kind: "gitlab", host: "gitlab.example.org", login: "alma", addedAt: Date.now() - 2e8, default: true, pinned: false, source: "saved", refused: true },
+  ]
   const api: BoardApi = {
     list: async () => structuredClone(snapshot),
     remove: async (input) => void calls.push({ method: "remove", input }),
@@ -101,6 +108,42 @@ export function createStubApi() {
         ),
       }
     },
+    accounts: async () => ({ accounts: structuredClone(accounts) }),
+    addAccount: async (input) => {
+      calls.push({ method: "addAccount", input: { ...input, token: "(hidden)" } })
+      if (input.token.length < 8) throw new Error(`${input.kind === "github" ? "GitHub" : "GitLab"} (${input.host}) refused the token (401). Check the token.`)
+      const login = input.kind === "github" ? "alma-dev" : "alma"
+      const id = `${input.kind}:${input.host}:${login}`
+      if (!accounts.some((a) => a.id === id)) accounts.push({ id, kind: input.kind, host: input.host, login, addedAt: Date.now(), default: !accounts.some((a) => a.host === input.host), pinned: false, source: "saved", refused: false })
+      notify()
+      return { id, login }
+    },
+    removeAccount: async (input) => {
+      calls.push({ method: "removeAccount", input })
+      accounts = accounts.filter((a) => a.id !== input.id)
+      notify()
+    },
+    setDefaultAccount: async (input) => {
+      calls.push({ method: "setDefaultAccount", input })
+      const host = accounts.find((a) => a.id === input.id)?.host
+      accounts = accounts.map((a) => (a.host === host ? { ...a, default: a.id === input.id } : a))
+      notify()
+    },
+    pinAccount: async (input) => {
+      calls.push({ method: "pinAccount", input })
+      const host = input.id ? accounts.find((a) => a.id === input.id)?.host : input.host
+      accounts = accounts.map((a) => (a.host === host ? { ...a, pinned: a.id === input.id } : a))
+      notify()
+    },
+    projectAccounts: async (input) => ({
+      rows: input.projects.map((project): ProjectAccountRow => {
+        if (project.directory.includes("wasm-smoke")) return { directory: project.directory, host: null, kind: null, login: null, state: "no-remote" }
+        if (project.directory.includes("billing")) return { directory: project.directory, host: "gitlab.example.org", kind: "gitlab", login: "alma", state: "account" }
+        return { directory: project.directory, host: "github.com", kind: "github", login: accounts.find((a) => a.host === "github.com" && a.pinned)?.login ?? accounts.find((a) => a.host === "github.com" && a.default)?.login ?? null, state: "account" }
+      }),
+    }),
+    importable: async (input) => ({ available: input.host === "github.com" }),
+    importAccount: async (input) => ({ id: `${input.kind}:${input.host}:imported`, login: "imported" }),
     onUpdated(listener) {
       listeners.add(listener)
       return () => void listeners.delete(listener)

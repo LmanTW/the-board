@@ -1,4 +1,5 @@
-import { gh, type PrRef } from "./github.js"
+import type { ForgeApi } from "./forge/http.js"
+import type { PrRef } from "./github.js"
 
 /**
  * One watcher per pull request on the board. Each poll asks GitHub once for everything that can change, compares the
@@ -92,9 +93,8 @@ export function readPoll(data: Raw): Poll {
   }
 }
 
-export async function pollPr(ref: PrRef): Promise<Poll> {
-  const raw = await gh(["api", "graphql", "--hostname", ref.host, "-f", `query=${QUERY}`, "-f", `owner=${ref.owner}`, "-f", `name=${ref.repo}`, "-F", `number=${ref.number}`])
-  return readPoll(JSON.parse(raw))
+export async function pollPr(ref: PrRef, api: ForgeApi): Promise<Poll> {
+  return readPoll(await api.graphql(QUERY, { owner: ref.owner, name: ref.repo, number: ref.number }))
 }
 
 export type Event =

@@ -133,8 +133,10 @@ describe("in the queue", () => {
       const good = queue.runInBackground({ command: "sleep 1.6; echo fine", wrapped: "sleep 1.6; echo fine", description: "Good", weight: "heavy", cwd: tmpdir(), sessionID: "ses_x", projectID: "p" })
       const bad = queue.runInBackground({ command: "exit 3", wrapped: "exit 3", description: "Bad", weight: "light", cwd: tmpdir(), sessionID: "ses_x", projectID: "p" })
       await until(() => messages.some((m) => m.includes(good)) && messages.some((m) => m.includes(bad)))
-      const goodText = messages.find((m) => m.includes(good))!
-      const badText = messages.find((m) => m.includes(bad))!
+      // A light command waits behind a young heavy one, so the two results can arrive in one batch: read each result's own block.
+      const blocks = messages.flatMap((m) => m.split("\n\n---\n\n"))
+      const goodText = blocks.find((m) => m.includes(`(${good})`))!
+      const badText = blocks.find((m) => m.includes(`(${bad})`))!
       expect(goodText).toContain("## Weight For Next Time")
       expect(badText).toContain("FAILED (exit 3)")
       expect(badText).not.toContain("Weight For Next Time")

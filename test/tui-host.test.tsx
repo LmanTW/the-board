@@ -106,3 +106,34 @@ test("the theme comes from OpenCode's theme", () => {
   expect(host.theme.border.toInts()).toEqual(c("#484848").toInts())
   host.dispose()
 })
+
+test("a footer action of a select dialog becomes one of OpenCode's footer actions, and answers for the dialog", async () => {
+  const { context } = fakeContext()
+  let seen: any
+  let cleared = 0
+  // OpenCode's dialog stays open when a footer action runs and does not resolve by itself.
+  context.ui.dialog.select = (options: unknown) => ((seen = options), new Promise(() => {}))
+  context.ui.dialog.clear = () => void cleared++
+  let host: ReturnType<typeof createTuiHost> | undefined
+  await testRender(() => ((host = createTuiHost(context, () => "ses_here")), <box />), { width: 60, height: 10 })
+  const answer = host!.dialogs.select<string>({
+    title: "Switch project",
+    options: [{ title: "app", value: "/work/app", current: true, aside: "alma" }],
+    footer: [{ title: "Accounts", bind: "ctrl+a", value: "accounts" }],
+    placeholder: "Search",
+  })
+  expect(seen.current).toBe("/work/app")
+  expect(seen.options[0].footer).toBe("alma")
+  expect(seen.actions).toHaveLength(1)
+  expect(seen.actions[0]).toMatchObject({ bind: "ctrl+a", title: "Accounts", selection: "none" })
+  // a search box, and what is shown at the right of a row goes to OpenCode's own row footer
+  expect(seen.placeholder).toBe("Search")
+  seen.actions[0].onTrigger()
+  expect(await answer).toBe("accounts")
+  expect(cleared).toBe(1)
+  // without a footer there are no actions
+  const plain = host!.dialogs.select<string>({ title: "T", options: [{ title: "x", value: "x" }] })
+  expect(seen.actions).toBeUndefined()
+  void plain
+  host!.dispose()
+})

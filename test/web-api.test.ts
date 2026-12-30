@@ -115,10 +115,11 @@ describe("createHttpApi", () => {
       ]),
     )
     const api = createHttpApi(options(server.fetcher))
+    // each project keeps its id: a pinned account is kept under it (the row with the most recent activity wins for a directory)
     expect(await api.projects()).toEqual([
-      { directory: "/work/app", name: "app", active: 90 },
-      { directory: "/work/old", name: "old", active: 10 },
-      { directory: "/", name: "/", active: 5 },
+      { id: "c", directory: "/work/app", name: "app", active: 90 },
+      { id: "a", directory: "/work/old", name: "old", active: 10 },
+      { id: "e", directory: "/", name: "/", active: 5 },
     ])
     expect(server.calls[0]!.url).toBe("http://server:1/api/project")
     expect(server.calls[0]!.headers.authorization).toBe(`Basic ${btoa("opencode:p@ss:word")}`)

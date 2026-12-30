@@ -1,26 +1,6 @@
-import { execFile } from "node:child_process"
+import type { ForgeApi } from "./forge/http.js"
 import type { PrInfo, PrRef } from "./github.js"
 import { clip, type Check, type CheckState, type Item, type Poll } from "./pr-watcher.js"
-
-/** Runs glab and returns what it printed. Replaced in tests. */
-export type Glab = (args: string[], options?: { cwd?: string; timeoutMs?: number }) => Promise<string>
-
-export const glab: Glab = (args, options = {}) =>
-  new Promise((resolve, reject) => {
-    execFile(
-      "glab",
-      args,
-      { cwd: options.cwd, timeout: options.timeoutMs ?? 60_000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, NO_PROMPT: "1", NO_COLOR: "1", GLAB_SEND_TELEMETRY: "false" } },
-      (error, stdout, stderr) => {
-        if (error) {
-          const detail = (stderr || stdout || error.message).toString().trim()
-          reject(new Error(`glab ${args.slice(0, 3).join(" ")} failed: ${detail}`))
-          return
-        }
-        resolve(stdout.toString().trim())
-      },
-    )
-  })
 
 type Raw = Record<string, any>
 
@@ -51,11 +31,9 @@ const DISCUSSIONS = `discussions(first:100){ nodes{ id resolvable resolved notes
 const VIEW = `description updatedAt mergedAt closedAt labels{ nodes{ title } } assignees{ nodes{ username } } milestone{ title } diffStatsSummary{ additions deletions fileCount }`
 const FILES = `diffStats{ path additions deletions }`
 
-async function readMr(ref: PrRef, extra: string, exec: Glab): Promise<Raw> {
+async function readMr(ref: PrRef, extra: string, api: ForgeApi): Promise<Raw> {
   const query = `query($path:ID!,$iid:String!){ project(fullPath:$path){ mergeRequest(iid:$iid){ ${CORE} ${extra} } } }`
-  const raw = await exec(["api", "graphql", "--hostname", ref.host, "-f", `query=${query}`, "-f", `path=${ref.owner}/${ref.repo}`, "-f", `iid=${ref.number}`])
-  const json = JSON.parse(raw)
-  if (json.errors?.length) throw new Error(`GitLab: ${json.errors.map((e: Raw) => e.message).join("; ")}`)
+  const json = await api.graphql(query, { path: `${ref.owner}/${ref.repo}`, iid: String(ref.number) })
   const mr = json.data?.project?.mergeRequest
   if (!mr) throw new Error(`merge request not found, or no access to it: ${ref.url}`)
   return mr
@@ -125,8 +103,8 @@ export function readMrInfo(mr: Raw, ref: PrRef): PrInfo {
   }
 }
 
-export async function mrInfo(ref: PrRef, exec: Glab = glab) {
-  return readMrInfo(await readMr(ref, "", exec), ref)
+export async function mrInfo(ref: PrRef, api: ForgeApi) {
+  return readMrInfo(await readMr(ref, "", api), ref)
 }
 
 /** What a poll of the watcher needs. Pure, so it can be tested. */
@@ -156,21 +134,15 @@ export function readMrPoll(mr: Raw): Poll {
   }
 }
 
-export async function pollMr(ref: PrRef, exec: Glab = glab): Promise<Poll> {
-  return readMrPoll(await readMr(ref, DISCUSSIONS, exec))
+export async function pollMr(ref: PrRef, api: ForgeApi): Promise<Poll> {
+  return readMrPoll(await readMr(ref, DISCUSSIONS, api))
 }
 
-let cachedLogin = new Map<string, Promise<string>>()
-export const loginGl = (host: string, exec: Glab = glab) => {
-  let found = cachedLogin.get(host)
-  if (!found) {
-    found = exec(["api", "--hostname", host, "user", "--jq", ".username"]).catch((error) => {
-      cachedLogin.delete(host)
-      throw error
-    })
-    cachedLogin.set(host, found)
-  }
-  return found
+/** The account the token belongs to. */
+export async function whoAmI(api: ForgeApi): Promise<string> {
+  const user = await api.rest("GET", "user")
+  if (!user?.username) throw new Error("GitLab did not say who the token belongs to.")
+  return String(user.username)
 }
 
 const threadId = (id: string) => id.replace(/^gid:\/\/gitlab\/Discussion\//, "")
@@ -206,8 +178,8 @@ export function renderConversations(mr: Raw, all: boolean): string {
   return lines.join("\n")
 }
 
-export async function conversationsMr(ref: PrRef, all: boolean, exec: Glab = glab) {
-  return renderConversations(await readMr(ref, DISCUSSIONS, exec), all)
+export async function conversationsMr(ref: PrRef, all: boolean, api: ForgeApi) {
+  return renderConversations(await readMr(ref, DISCUSSIONS, api), all)
 }
 
 export function renderView(mr: Raw, files: boolean): string {
@@ -240,58 +212,56 @@ export function renderView(mr: Raw, files: boolean): string {
   return lines.join("\n")
 }
 
-export async function viewMr(ref: PrRef, files: boolean, exec: Glab = glab) {
-  return renderView(await readMr(ref, `${VIEW} ${files ? FILES : ""}`, exec), files)
+export async function viewMr(ref: PrRef, files: boolean, api: ForgeApi) {
+  return renderView(await readMr(ref, `${VIEW} ${files ? FILES : ""}`, api), files)
 }
 
-export async function createMr(
-  input: { title: string; body: string; base?: string; head?: string; draft?: boolean },
-  cwd: string,
-  exec: Glab = glab,
-) {
-  const args = ["mr", "create", "--title", input.title, "--description", input.body, "--yes"]
-  if (input.base) args.push("--target-branch", input.base)
-  if (input.head) args.push("--source-branch", input.head)
-  if (input.draft) args.push("--draft")
-  const out = await exec(args, { cwd, timeoutMs: 120_000 })
-  const url = out.match(/https?:\/\/\S+\/merge_requests\/\d+/)?.[0]
-  if (!url) throw new Error(`glab mr create did not print a merge request url: ${out}`)
+export type NewMr = { title: string; body: string; base?: string; head?: string; draft?: boolean }
+
+/** `where` is the project and the branch the folder is on, read from git. A draft is a title that starts with "Draft:", which is how GitLab marks one. */
+export async function createMr(input: NewMr, where: { path: string; branch: string | undefined }, api: ForgeApi) {
+  const head = input.head ?? where.branch
+  if (!head) throw new Error("There is no branch to open the merge request from: pass `head`, or check out a branch.")
+  const project = encodeURIComponent(where.path)
+  const base = input.base ?? ((await api.rest("GET", `projects/${project}`)).default_branch as string | undefined)
+  if (!base) throw new Error("Could not find the project's default branch: pass `base`.")
+  const title = input.draft && !/^(draft|wip):/i.test(input.title.trim()) ? `Draft: ${input.title}` : input.title
+  const made = await api.rest("POST", `projects/${project}/merge_requests`, { source_branch: head, target_branch: base, title, description: input.body })
+  const url = made?.web_url as string | undefined
+  if (!url) throw new Error("GitLab did not return the merge request's address.")
   return url
 }
 
-const post = (ref: PrRef, path: string, field: string, value: string, exec: Glab) =>
-  exec(["api", "--hostname", ref.host, "-X", "POST", `${mrPath(ref)}/${path}`, "-f", `${field}=${value}`]).then((out) => JSON.parse(out) as Raw)
-
 /** Returns the link of the new comment. */
-export async function commentOnMr(ref: PrRef, body: string, exec: Glab = glab) {
-  const note = await post(ref, "notes", "body", body, exec)
+export async function commentOnMr(ref: PrRef, body: string, api: ForgeApi) {
+  const note = await api.rest("POST", `${mrPath(ref)}/notes`, { body })
   return `${ref.url}#note_${note.id}`
 }
 
-export async function replyToDiscussion(ref: PrRef, thread: string, body: string, resolve: boolean, exec: Glab = glab) {
+export async function replyToDiscussion(ref: PrRef, thread: string, body: string, resolve: boolean, api: ForgeApi) {
   const id = threadId(thread.trim())
   if (!/^[0-9a-f]{8,64}$/i.test(id)) throw new Error(`"${thread}" is not a thread id: take it from pr_conversations.`)
-  const note = await post(ref, `discussions/${id}/notes`, "body", body, exec)
-  if (resolve) await exec(["api", "--hostname", ref.host, "-X", "PUT", `${mrPath(ref)}/discussions/${id}`, "-F", "resolved=true"])
+  const note = await api.rest("POST", `${mrPath(ref)}/discussions/${id}/notes`, { body })
+  if (resolve) await api.rest("PUT", `${mrPath(ref)}/discussions/${id}`, { resolved: true })
   return { link: `${ref.url}#note_${note.id}`, resolved: resolve }
 }
 
-export async function editMr(ref: PrRef, input: { title?: string; body?: string }, exec: Glab = glab) {
-  const args = ["api", "--hostname", ref.host, "-X", "PUT", mrPath(ref)]
+export async function editMr(ref: PrRef, input: { title?: string; body?: string }, api: ForgeApi) {
+  const change: Record<string, string> = {}
   if (input.title !== undefined) {
     const name = input.title.trim()
     if (!name) throw new Error("the title must not be empty")
     if (name.includes("\n")) throw new Error("the title must be a single line")
-    args.push("-f", `title=${name}`)
+    change.title = name
   }
-  if (input.body !== undefined) args.push("-f", `description=${input.body}`)
-  if (args.length === 6) throw new Error("pass a title, a body or both")
-  await exec(args)
+  if (input.body !== undefined) change.description = input.body
+  if (Object.keys(change).length === 0) throw new Error("pass a title, a body or both")
+  await api.rest("PUT", mrPath(ref), change)
   return ref.url
 }
 
-export async function closeMr(ref: PrRef, comment: string | undefined, exec: Glab = glab) {
-  if (comment?.trim()) await post(ref, "notes", "body", comment, exec)
-  await exec(["api", "--hostname", ref.host, "-X", "PUT", mrPath(ref), "-f", "state_event=close"])
+export async function closeMr(ref: PrRef, comment: string | undefined, api: ForgeApi) {
+  if (comment?.trim()) await api.rest("POST", `${mrPath(ref)}/notes`, { body: comment })
+  await api.rest("PUT", mrPath(ref), { state_event: "close" })
   return ref.url
 }

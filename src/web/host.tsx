@@ -1,10 +1,13 @@
 /** @jsxImportSource @opentui/solid */
 import { RGBA, TextAttributes, type CliRenderer } from "@opentui/core"
-import { createEffect, createSignal, For, onCleanup, Show, type Accessor } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type Accessor } from "solid-js"
 import { trackSize } from "../view/size.js"
 import { palettes, type Palette } from "./theme.js"
-import type { BoardApi, BoardCommand, BoardHost, BoardTheme, DialogOptions, SelectOption, ToastVariant } from "../view/host.js"
+import type { BoardApi, BoardCommand, BoardHost, BoardTheme, DialogOptions, SelectFooter, SelectOption, ToastVariant } from "../view/host.js"
 import { Board } from "../view/Board.js"
+import { bindMatches, type KeyLike } from "../view/keys.js"
+import { projectAccountLabel } from "../view/project-accounts.js"
+import { matchesQuery } from "../view/search.js"
 import { useTerminalDimensions, type JSX } from "@opentui/solid"
 
 const transparent = RGBA.fromInts(0, 0, 0, 0)
@@ -13,6 +16,9 @@ const transparent = RGBA.fromInts(0, 0, 0, 0)
 export const defaultTheme: Palette = palettes.dark
 
 /** The dialog widths of OpenCode's dialogWidth(). */
+/** What the project dialog resolves with when its Accounts action is picked. Not a path, so it cannot be a project. */
+const ACCOUNTS = "\0accounts"
+
 const dialogWidth = (size: "medium" | "large") => (size === "large" ? 88 : 60)
 
 /** A label that ends in the part worth reading, as a path does: it loses its start when it does not fit. */
@@ -34,6 +40,8 @@ const splitBorder = {
 }
 
 export interface ProjectChoice {
+  /** OpenCode's id for the project, the key its pinned accounts are kept under. */
+  id?: string
   directory: string
   name: string
 }
@@ -51,6 +59,10 @@ export interface WebHostOptions {
   onSignOut?: () => void
   /** The main pointer is a finger: nothing hovers, so a dialog shows no focused option until a key moves it. */
   touch?: boolean
+  /** The page was not loaded over https from this machine, so a token typed into it crosses the network in the clear. */
+  insecure?: boolean
+  /** Offer the accounts screen in the project dialog (and on the "a" key). The screen itself is the board view's "the-board.accounts" command. */
+  accounts?: boolean
   /** Whether the page is on screen. Reactive. A hidden board does not poll or reload (see trackVisibility). */
   visible?: () => boolean
   /** The colors, read each time they are drawn. Leave it out for the dark palette. Pass `followScheme().theme` to follow the browser. */
@@ -82,7 +94,7 @@ export function createWebHost(options: WebHostOptions) {
   const [toast, setToast] = createSignal<Toast | undefined>()
   const layers: (() => BoardCommand[])[] = []
   // The select dialog handles its own keys: up, down, enter.
-  let selectKeys: { move(delta: number): void; accept(): void } | undefined
+  let selectKeys: { move(delta: number): void; accept(): void; press(key: KeyLike): boolean; searchable: boolean } | undefined
   let toastTimer: ReturnType<typeof setTimeout> | undefined
 
   const dismissToast = () => {
@@ -97,14 +109,27 @@ export function createWebHost(options: WebHostOptions) {
     return current
   }
 
-  const handleKey = (key: { name: string; ctrl?: boolean; meta?: boolean; preventDefault?: () => void }) => {
+  /** Runs a command of the board view by its id, as its key would. */
+  const runCommand = (id: string) => {
+    const found = layers.flatMap((layer) => layer()).find((command) => command.id === id && !command.dialog && (command.enabled?.() ?? true))
+    found?.run()
+  }
+
+  const handleKey = (key: KeyLike & { preventDefault?: () => void }) => {
+    // The footer actions of a select dialog come first: their bindings are written with a modifier ("ctrl+a"), which the rest ignores.
+    if (dialog() && selectKeys?.press(key)) {
+      key.preventDefault?.()
+      return
+    }
     if (key.ctrl || key.meta) return
     const commands = layers.flatMap((layer) => layer())
     if (dialog()) {
       if (selectKeys) {
-        // A select dialog has no text field, so no key is meant for what is behind it. Left alone, OpenTUI also gives
-        // the key to the focused scrollbox of the board, which scrolls (up, down, page up, j, k ...).
-        key.preventDefault?.()
+        // A select dialog without a search box has no text field, so no key is meant for what is behind it. Left alone, OpenTUI also
+        // gives the key to the focused scrollbox of the board, which scrolls (up, down, page up, j, k ...). With a search box the
+        // letters are the search's: only the keys that move through the list and choose are taken.
+        const own = key.name === "up" || key.name === "down" || key.name === "return"
+        if (!selectKeys.searchable || own) key.preventDefault?.()
         if (key.name === "up") return selectKeys.move(-1)
         if (key.name === "down") return selectKeys.move(1)
         if (key.name === "return") return selectKeys.accept()
@@ -133,10 +158,14 @@ export function createWebHost(options: WebHostOptions) {
     api: options.api,
     theme,
     dialogs: {
-      select<T extends string>(input: { title: string; options: SelectOption<T>[]; size?: "medium" | "large" }) {
+      select<T extends string>(input: { title: string; options: SelectOption<T>[]; size?: "medium" | "large"; footer?: SelectFooter<T>[]; placeholder?: string }) {
         return new Promise<T | undefined>((resolve) => {
           const [cursor, setCursor] = createSignal(Math.max(0, input.options.findIndex((option) => !option.disabled)))
           const [keyed, setKeyed] = createSignal(false)
+          // What is typed in the search box, and the rows it leaves. A row matches when every word typed is in its title, its path or its aside.
+          const [query, setQuery] = createSignal("")
+          const shown = createMemo(() => input.options.filter((option) => matchesQuery(query(), [option.title, option.description, option.aside])))
+          createEffect(on(query, () => setCursor(Math.max(0, shown().findIndex((option) => !option.disabled))), { defer: true }))
           const finish = (value: T | undefined) => {
             closeDialog()
             resolve(value)
@@ -144,16 +173,24 @@ export function createWebHost(options: WebHostOptions) {
           selectKeys = {
             move(delta) {
               setKeyed(true)
-              const count = input.options.length
+              const rows = shown()
+              const count = rows.length
               for (let step = 1; step <= count; step++) {
                 const next = (cursor() + delta * step + count * step) % count
-                if (!input.options[next]!.disabled) return setCursor(next)
+                if (!rows[next]!.disabled) return setCursor(next)
               }
             },
             accept() {
-              const picked = input.options[cursor()]
+              const picked = shown()[cursor()]
               if (picked && !picked.disabled) finish(picked.value)
             },
+            press(key) {
+              const action = input.footer?.find((item) => bindMatches(item.bind, key))
+              if (!action) return false
+              finish(action.value)
+              return true
+            },
+            searchable: input.placeholder !== undefined,
           }
           setDialog({
             options: { size: input.size ?? "medium" },
@@ -164,7 +201,7 @@ export function createWebHost(options: WebHostOptions) {
             render: () => {
               const dimensions = useTerminalDimensions()
               // Rows the list wants: on a phone an option with a path or a description takes a second row, which the list must leave room for.
-              const wanted = () => input.options.reduce((rows, option) => rows + 1 + (narrow() && option.description ? (option.descriptionIsLabel ? 1 : 2) : 0), 0)
+              const wanted = () => shown().reduce((rows, option) => rows + 1 + (narrow() && option.description ? (option.descriptionIsLabel ? 1 : 2) : 0) + (narrow() && option.aside ? 1 : 0), 0)
               const height = () => Math.min(wanted(), Math.max(3, Math.floor(dimensions().height / 2) - 6))
               // A phone has about 35 columns: the dialog's side padding and the option indent leave room for four words.
               const narrow = () => dimensions().width < 70
@@ -180,6 +217,7 @@ export function createWebHost(options: WebHostOptions) {
                 queueMicrotask(() => list?.scrollChildIntoView?.(`select-option-${position}`))
               })
               return (
+                <box flexDirection="column">
                 <box flexDirection="column" paddingLeft={pad()} paddingRight={pad()} paddingBottom={1}>
                   <box flexDirection="row" justifyContent="space-between" gap={2} paddingLeft={1} paddingRight={1}>
                     <text attributes={TextAttributes.BOLD} fg={theme.text.base} flexShrink={1} wrapMode="none">
@@ -190,6 +228,18 @@ export function createWebHost(options: WebHostOptions) {
                     </text>
                   </box>
                   <box height={1} flexShrink={0} />
+                  <Show when={input.placeholder !== undefined}>
+                    <box paddingLeft={1} paddingRight={1} paddingBottom={1} flexShrink={0}>
+                      <input
+                        focused
+                        placeholder={input.placeholder}
+                        textColor={theme.text.base}
+                        focusedTextColor={theme.text.base}
+                        placeholderColor={theme.text.muted}
+                        onInput={(value: string) => setQuery(value)}
+                      />
+                    </box>
+                  </Show>
                   <scrollbox
                     ref={(el: any) => (list = el)}
                     paddingLeft={1}
@@ -198,7 +248,10 @@ export function createWebHost(options: WebHostOptions) {
                     height={height()}
                     flexShrink={0}
                   >
-                    <For each={input.options}>
+                    <Show when={shown().length === 0}>
+                      <text fg={theme.text.muted}>No results found</text>
+                    </Show>
+                    <For each={shown()}>
                       {(option, index) => {
                         const active = () => cursor() === index() && (!options.touch || keyed())
                         const fg = () =>
@@ -223,12 +276,21 @@ export function createWebHost(options: WebHostOptions) {
                                 </text>
                               </Show>
                               <box flexGrow={1} flexDirection="column">
-                                <text fg={fg()} overflow="hidden" wrapMode="none">
-                                  {option.title}
-                                  <Show when={option.description && !narrow()}>
-                                    <span style={{ fg: active() ? theme.focused.text : theme.text.muted }}>{" " + option.description}</span>
+                                <box flexDirection="row" gap={2}>
+                                  <text fg={fg()} overflow="hidden" wrapMode="none" flexGrow={1} flexShrink={1}>
+                                    {option.title}
+                                    <Show when={option.description && !narrow()}>
+                                      <span style={{ fg: active() ? theme.focused.text : theme.text.muted }}>
+                                        {" " + (option.descriptionIsLabel ? fitStart(option.description!, Math.max(8, lineRoom(!!option.current) - 4 - option.title.length - 1 - (option.aside ? option.aside.length + 2 : 0))) : option.description)}
+                                      </span>
+                                    </Show>
+                                  </text>
+                                  <Show when={option.aside && !narrow()}>
+                                    <text fg={active() ? theme.focused.text : theme.text.muted} flexShrink={0} wrapMode="none">
+                                      {option.aside}
+                                    </text>
                                   </Show>
-                                </text>
+                                </box>
                                 <Show when={option.description && narrow()}>
                                   <text
                                     wrapMode={option.descriptionIsLabel ? "none" : "word"}
@@ -238,6 +300,11 @@ export function createWebHost(options: WebHostOptions) {
                                     {option.descriptionIsLabel ? fitStart(option.description!, lineRoom(!!option.current)) : option.description}
                                   </text>
                                 </Show>
+                                <Show when={option.aside && narrow()}>
+                                  <text wrapMode="none" overflow="hidden" fg={active() ? theme.focused.text : theme.text.muted}>
+                                    {fit(option.aside!, lineRoom(!!option.current))}
+                                  </text>
+                                </Show>
                               </box>
                             </box>
                           </box>
@@ -245,6 +312,23 @@ export function createWebHost(options: WebHostOptions) {
                       }}
                     </For>
                   </scrollbox>
+                </box>
+                {/* OpenCode's footer of a select dialog: a full-width strip a shade lighter than the panel, with a row of padding above, the
+                    action's name indented and its key muted after it. */}
+                <Show when={input.footer?.length}>
+                  <box flexDirection="column" backgroundColor={theme.raised.high} paddingTop={1} paddingBottom={1} paddingLeft={narrow() ? 2 : 4} paddingRight={narrow() ? 2 : 4} flexShrink={0}>
+                    <box flexDirection="row" gap={3}>
+                      <For each={input.footer}>
+                        {(action) => (
+                          <box flexDirection="row" gap={1} flexShrink={0} onMouseUp={() => finish(action.value)}>
+                            <text fg={theme.text.base} wrapMode="none">{action.title}</text>
+                            <text fg={theme.text.muted} wrapMode="none">{action.bind}</text>
+                          </box>
+                        )}
+                      </For>
+                    </box>
+                  </box>
+                </Show>
                 </box>
               )
             },
@@ -288,6 +372,7 @@ export function createWebHost(options: WebHostOptions) {
     columns: () => sized.size().width,
     touch: () => options.touch === true,
     visible: options.visible,
+    insecure: () => options.insecure === true,
     Markdown: (props) => (
       <text wrapMode="word" fg={theme.text.base}>
         {props.content}
@@ -305,17 +390,30 @@ export function createWebHost(options: WebHostOptions) {
     }
     if (choices.length === 0) return host.toast("The server lists no projects.", "warning")
     const current = directory()
+    // The account each project signs in to its host with, at the right of its row. A server that cannot say leaves the rows as they were.
+    const asides = new Map<string, string | undefined>()
+    if (options.accounts) {
+      try {
+        const answer = await options.api.projectAccounts({ projects: choices.map((choice) => ({ id: choice.id ?? "", directory: choice.directory })) })
+        for (const row of answer.rows) asides.set(row.directory, projectAccountLabel(row))
+      } catch {}
+    }
     const picked = await host.dialogs.select<string>({
       title: "Switch project",
       size: "large",
+      placeholder: "Search",
       options: choices.map((choice) => ({
         title: choice.name,
         description: choice.directory,
         descriptionIsLabel: true,
         value: choice.directory,
         current: choice.directory === current,
+        aside: asides.get(choice.directory),
       })),
+      // The accounts are one key away on the footer, as "connect provider" is under OpenCode's model list.
+      footer: options.accounts ? [{ title: "Accounts", bind: "ctrl+a", value: ACCOUNTS }] : undefined,
     })
+    if (picked === ACCOUNTS) return runCommand("the-board.accounts")
     if (!picked || picked === current) return
     // The page points its API at the project first: setting the signal makes the board reload at once, and that request
     // has to ask for the new project, not the old one.

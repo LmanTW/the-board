@@ -27,8 +27,11 @@ anything it imports. The TUI part (`src/tui.tsx`, `src/tui-host.tsx` and the sha
 | `src/index.ts`          | Server part: hooks, wake-ups, watchers, agent names.                                  |
 | `src/tools/`            | The tools agents call (`task_*`, `pr_*`, `board_ask`, `run_queued`, ...).             |
 | `src/queue.ts`          | The command queue: scheduling, memory limits, persistence, wake delivery.             |
-| `src/github.ts`         | `gh` helpers and the PR state rules.                                                |
-| `src/gitlab.ts`         | `glab` helpers: the same operations for GitLab merge requests.                      |
+| `src/github.ts`         | GitHub through its API, and the PR state rules.                                     |
+| `src/gitlab.ts`         | GitLab: the same operations for merge requests.                                     |
+| `src/forge/http.ts`     | The one HTTP client for every host: token header, redirects kept on the host, errors.|
+| `src/forge/accounts.ts` | The account list: a default per host, a pin per project, tokens in a 0600 file.      |
+| `src/view/accounts.tsx` | The accounts screen, shared by the TUI panel and the web page.                      |
 | `src/forge.ts`          | One front for both hosts; a URL says which one it is.                               |
 | `src/pr-watcher*.ts`   | The PR watcher: what changed between two polls (`pr-watcher.ts`) and the loop (`pr-watchers.ts`). |
 | `src/view/`             | The board's layout, written once: `Board.tsx` draws it for any host (`host.ts` is what a host provides). |
@@ -200,7 +203,7 @@ we would like a hand with.
 ### What to put in a bug report
 
 - What you did, what you expected, and what happened instead.
-- The versions of the plugin and of OpenCode (`opencode --version`), your operating system, and `gh --version`.
+- The versions of the plugin and of OpenCode (`opencode --version`), your operating system, and which git host (and platform) the problem is with.
 - Your plugin options from `opencode.jsonc`, with anything secret removed.
 - The relevant lines of the server log, `~/.local/share/opencode/log/opencode.log` (lines with `role=server`), and for a
   queue problem the job's log, whose path the result message prints.

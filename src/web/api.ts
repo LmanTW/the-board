@@ -3,6 +3,8 @@ import { mergeParts, tabParts, type Part, type Parts } from "../sync.js"
 import type { BoardApi } from "../view/host.js"
 
 export interface ProjectInfo {
+  /** OpenCode's id for the project: the key a pinned account is kept under. */
+  id: string
   /** The project's directory, which is what the board RPC takes as x-opencode-directory. */
   directory: string
   /** Last part of the directory, for display. */
@@ -188,7 +190,7 @@ export function createHttpApi(
       try {
         const response = await request(`${base}/api/project`, { headers: headers() })
         if (!response.ok) throw new Error(`The server answered ${response.status} to the project list`)
-        const rows = (await response.json()) as { canonical?: string; time?: { active?: number } }[]
+        const rows = (await response.json()) as { id?: string; canonical?: string; time?: { active?: number } }[]
         // The server lists a project once per worktree or alias; keep the most recently active of each directory.
         const byDirectory = new Map<string, ProjectInfo>()
         for (const row of rows) {
@@ -196,7 +198,7 @@ export function createHttpApi(
           const active = row.time?.active ?? 0
           const known = byDirectory.get(row.canonical)
           if (known && known.active >= active) continue
-          byDirectory.set(row.canonical, { directory: row.canonical, name: row.canonical.split("/").filter(Boolean).at(-1) ?? "/", active })
+          byDirectory.set(row.canonical, { id: row.id ?? "", directory: row.canonical, name: row.canonical.split("/").filter(Boolean).at(-1) ?? "/", active })
         }
         const result = [...byDirectory.values()].sort((a, b) => b.active - a.active)
         projectCache = { at: now(), rows: result }
@@ -305,6 +307,14 @@ export function createHttpApi(
         options.storage?.removeItem(STORE_KEY)
       } catch {}
     },
+    accounts: () => call("accounts"),
+    projectAccounts: (input) => call("projectAccounts", input),
+    addAccount: (input) => call("addAccount", input),
+    removeAccount: (input) => call("removeAccount", input),
+    setDefaultAccount: (input) => call("setDefaultAccount", input),
+    pinAccount: (input) => call("pinAccount", input),
+    importable: (input) => call("importable", input),
+    importAccount: (input) => call("importAccount", input),
     remove: (input) => call("remove", input),
     answer: (input) => call("answer", input),
     dismiss: (input) => call("dismiss", input),

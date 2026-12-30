@@ -1,4 +1,6 @@
 import { execFile } from "node:child_process"
+import { AccountStore } from "./forge/accounts.js"
+import { createForgeApi, NotSignedInError, type ForgeApi, type Kind } from "./forge/http.js"
 import * as github from "./github.js"
 import * as gitlab from "./gitlab.js"
 import type { PrInfo, PrRef } from "./github.js"
@@ -6,56 +8,108 @@ import { pollPr as pollGithub, type Poll } from "./pr-watcher.js"
 
 export type { PrInfo, PrRef }
 export { boardState, describe } from "./github.js"
+export { NotSignedInError }
 
 /**
- * One front for the two hosts. A URL says which one it is: `/pull/12` is GitHub and `/merge_requests/12` is GitLab, so
- * everything that has a URL needs no setting. Only opening a new request has none, and looks at the git remote.
+ * One front for every host. A URL says which one it is: `/pull/12` is GitHub and `/merge_requests/12` is GitLab, so everything
+ * that has a URL needs no setting. Each call runs as an account of that host: the one the project was pinned to, else the host's
+ * default (see forge/accounts.ts). A call with no account says so, in words a person can act on.
  */
+
 export function parsePr(url: string): PrRef {
   if (/\/merge_requests\/\d+/.test(url)) return gitlab.parseMr(url)
   return github.parsePr(url)
 }
 
+/** Where an account is added, shown with "not signed in" errors. The board and the web page both have it. */
+const HINT = "Add an account for it on the board (press a), or set THE_BOARD_TOKEN_<HOST>."
+
+export type Context = {
+  accounts: AccountStore
+  projectID: string | undefined
+  fetch?: typeof fetch
+}
+
+const apiFor = (context: Context, kind: Kind, host: string): ForgeApi => {
+  // The account is looked up on every request, so one added a moment ago is used at once, and one that was refused is dropped.
+  let used: { id: string; token: string } | undefined
+  return createForgeApi({
+    kind,
+    host,
+    fetch: context.fetch,
+    hint: HINT,
+    token: async () => {
+      const account = context.accounts.resolve(context.projectID, host, kind)
+      used = account ? { id: account.id, token: account.token } : undefined
+      return account?.token
+    },
+    rejected: () => used && context.accounts.reject(used.id, used.token),
+  })
+}
+
 const onGitlab = (ref: PrRef) => ref.kind === "gitlab"
+const apiOf = (context: Context, ref: PrRef) => apiFor(context, ref.kind, ref.host)
 
-export const prInfo = (url: string): Promise<PrInfo> => {
+export const prInfo = (context: Context, url: string): Promise<PrInfo> => {
   const ref = parsePr(url)
-  return onGitlab(ref) ? gitlab.mrInfo(ref) : github.prInfo(ref.url)
+  return onGitlab(ref) ? gitlab.mrInfo(ref, apiOf(context, ref)) : github.prInfo(ref, apiOf(context, ref))
 }
 
-export const pollPr = (ref: PrRef): Promise<Poll> => (onGitlab(ref) ? gitlab.pollMr(ref) : pollGithub(ref))
+export const pollPr = (context: Context, ref: PrRef): Promise<Poll> => (onGitlab(ref) ? gitlab.pollMr(ref, apiOf(context, ref)) : pollGithub(ref, apiOf(context, ref)))
 
-/** The account the agents write with on that host, so what it wrote is not reported back as news. */
-export const login = (ref: PrRef): Promise<string> => (onGitlab(ref) ? gitlab.loginGl(ref.host) : github.login())
+const logins = new Map<string, Promise<string>>()
 
-export const conversations = (url: string, all: boolean) => {
-  const ref = parsePr(url)
-  return onGitlab(ref) ? gitlab.conversationsMr(ref, all) : github.conversations(ref.url, all)
+/** The account the agents write with on that host, so what it wrote is not reported back as news. Asked once per account and token. */
+export const login = (context: Context, ref: PrRef): Promise<string> => {
+  const account = context.accounts.resolve(context.projectID, ref.host, ref.kind)
+  if (!account) return Promise.reject(new NotSignedInError(`Not signed in to ${ref.host}. ${HINT}`, ref.host))
+  if (account.login) return Promise.resolve(account.login)
+  const key = `${account.id}:${account.token}`
+  let found = logins.get(key)
+  if (!found) {
+    found = (onGitlab(ref) ? gitlab.whoAmI(apiOf(context, ref)) : github.whoAmI(apiOf(context, ref))).then(
+      (name) => (context.accounts.learnLogin(account.id, name), name),
+      (error) => (logins.delete(key), Promise.reject(error)),
+    )
+    logins.set(key, found)
+  }
+  return found
 }
 
-export const replyToThread = (url: string, thread: string, body: string, resolve: boolean) => {
-  const ref = parsePr(url)
-  return onGitlab(ref) ? gitlab.replyToDiscussion(ref, thread, body, resolve) : github.replyToThread(ref.url, thread, body, resolve)
+/** Asks the host who a token belongs to. Used to verify a token when an account is added. Throws when the host refuses it. */
+export async function verifyToken(kind: Kind, host: string, token: string, fetcher?: typeof fetch): Promise<string> {
+  const api = createForgeApi({ kind, host, token: async () => token, fetch: fetcher, hint: "Check the token." })
+  return kind === "gitlab" ? gitlab.whoAmI(api) : github.whoAmI(api)
 }
 
-export const commentOnPr = async (url: string, body: string) => {
+export const conversations = (context: Context, url: string, all: boolean) => {
   const ref = parsePr(url)
-  return onGitlab(ref) ? gitlab.commentOnMr(ref, body) : github.commentOnPr(ref.url, body)
+  return onGitlab(ref) ? gitlab.conversationsMr(ref, all, apiOf(context, ref)) : github.conversations(ref, all, apiOf(context, ref))
 }
 
-export const viewPr = (url: string, files: boolean) => {
+export const replyToThread = (context: Context, url: string, thread: string, body: string, resolve: boolean) => {
   const ref = parsePr(url)
-  return onGitlab(ref) ? gitlab.viewMr(ref, files) : github.viewPr(ref.url, files)
+  return onGitlab(ref) ? gitlab.replyToDiscussion(ref, thread, body, resolve, apiOf(context, ref)) : github.replyToThread(thread, body, resolve, apiOf(context, ref))
 }
 
-export const editPr = (url: string, input: { title?: string; body?: string }) => {
+export const commentOnPr = (context: Context, url: string, body: string) => {
   const ref = parsePr(url)
-  return onGitlab(ref) ? gitlab.editMr(ref, input) : github.editPr(ref.url, input)
+  return onGitlab(ref) ? gitlab.commentOnMr(ref, body, apiOf(context, ref)) : github.commentOnPr(ref, body, apiOf(context, ref))
 }
 
-export const closePr = (url: string, comment?: string) => {
+export const viewPr = (context: Context, url: string, files: boolean) => {
   const ref = parsePr(url)
-  return onGitlab(ref) ? gitlab.closeMr(ref, comment) : github.closePr(ref.url, comment)
+  return onGitlab(ref) ? gitlab.viewMr(ref, files, apiOf(context, ref)) : github.viewPr(ref, files, apiOf(context, ref))
+}
+
+export const editPr = (context: Context, url: string, input: { title?: string; body?: string }) => {
+  const ref = parsePr(url)
+  return onGitlab(ref) ? gitlab.editMr(ref, input, apiOf(context, ref)) : github.editPr(ref, input, apiOf(context, ref))
+}
+
+export const closePr = (context: Context, url: string, comment?: string) => {
+  const ref = parsePr(url)
+  return onGitlab(ref) ? gitlab.closeMr(ref, comment, apiOf(context, ref)) : github.closePr(ref, comment, apiOf(context, ref))
 }
 
 /** The host of a git remote url: `https://host/o/r.git`, `git@host:o/r.git` or `ssh://git@host:22/o/r.git`. */
@@ -68,22 +122,29 @@ export function remoteHost(remote: string) {
 }
 
 /** GitLab when the host says so or is listed as one (a self-hosted one rarely has "gitlab" in its name), else GitHub. */
-export function forgeOf(host: string | undefined, gitlabHosts: string[] = []): "github" | "gitlab" {
+export function forgeOf(host: string | undefined, gitlabHosts: string[] = []): Kind {
   if (!host) return "github"
   const name = host.toLowerCase()
   return name.includes("gitlab") || gitlabHosts.some((h) => h.toLowerCase() === name) ? "gitlab" : "github"
 }
 
-const originOf = (cwd: string) =>
-  new Promise<string | undefined>((resolve) =>
-    execFile("git", ["remote", "get-url", "origin"], { cwd, timeout: 10_000 }, (error, stdout) => resolve(error ? undefined : stdout.toString().trim())),
-  )
+/** The URL of a folder's origin remote, or undefined when it has none or is not a repository. */
+export const gitOrigin = (cwd: string) => git(cwd, ["remote", "get-url", "origin"])
+
+const git = (cwd: string, args: string[]) =>
+  new Promise<string | undefined>((resolve) => execFile("git", args, { cwd, timeout: 10_000 }, (error, stdout) => resolve(error ? undefined : stdout.toString().trim() || undefined)))
 
 export async function createPr(
+  context: Context,
   input: { title: string; body: string; base?: string; head?: string; draft?: boolean },
   cwd: string,
   gitlabHosts: string[] = [],
 ) {
-  const host = remoteHost((await originOf(cwd)) ?? "")
-  return forgeOf(host, gitlabHosts) === "gitlab" ? gitlab.createMr(input, cwd) : github.createPr(input, cwd)
+  const remote = (await git(cwd, ["remote", "get-url", "origin"])) ?? ""
+  const where = github.remotePath(remote)
+  if (!where) throw new Error(`Could not read the repository from this folder's git remote ("origin"${remote ? `: ${remote}` : " is not set"}). Open the pull request from a clone with an origin remote.`)
+  const kind = forgeOf(where.host, gitlabHosts)
+  const branch = await git(cwd, ["branch", "--show-current"])
+  const api = apiFor(context, kind, where.host)
+  return kind === "gitlab" ? gitlab.createMr(input, { path: where.path, branch }, api) : github.createPr(input, { path: where.path, branch }, api)
 }

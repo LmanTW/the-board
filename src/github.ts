@@ -1,4 +1,5 @@
-import { execFile } from "node:child_process"
+import type { ForgeApi } from "./forge/http.js"
+import { checkState } from "./pr-watcher.js"
 import type { StateID } from "./states.js"
 
 /** `kind` says which host the pull request (GitHub) or merge request (GitLab) lives on. `owner` is the whole namespace, which on GitLab may have subgroups. */
@@ -31,64 +32,53 @@ export function parsePr(url: string): PrRef {
   return { kind: "github", host, owner, repo, number: Number(number), url: `https://${host}/${owner}/${repo}/pull/${number}` }
 }
 
-export function gh(args: string[], options: { cwd?: string; timeoutMs?: number } = {}): Promise<string> {
-  return new Promise((resolve, reject) => {
-    execFile(
-      "gh",
-      args,
-      { cwd: options.cwd, timeout: options.timeoutMs ?? 60_000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, GH_PROMPT_DISABLED: "1", NO_COLOR: "1" } },
-      (error, stdout, stderr) => {
-        if (error) {
-          const detail = (stderr || stdout || error.message).toString().trim()
-          reject(new Error(`gh ${args.slice(0, 3).join(" ")} failed: ${detail}`))
-          return
-        }
-        resolve(stdout.toString().trim())
-      },
-    )
-  })
+type Raw = Record<string, any>
+const nodes = (list: Raw | null | undefined): Raw[] => list?.nodes ?? []
+const login = (user: Raw | null | undefined) => user?.login ?? user?.name ?? "unknown"
+
+const INFO = `query($owner:String!,$name:String!,$number:Int!){ repository(owner:$owner,name:$name){ pullRequest(number:$number){
+  number title url state isDraft mergeable reviewDecision headRefName baseRefName createdAt
+  reviews(last:100){ nodes{ author{login} state } }
+  commits(last:1){ nodes{ commit{ statusCheckRollup{ contexts(first:100){ nodes{ __typename ... on CheckRun{ name status conclusion } ... on StatusContext{ context state } } } } } } }
+} } }`
+
+async function readPull(api: ForgeApi, ref: PrRef, query: string): Promise<Raw> {
+  const json = await api.graphql(query, { owner: ref.owner, name: ref.repo, number: ref.number })
+  const pull = json.data?.repository?.pullRequest
+  if (!pull) throw new Error(`pull request not found, or no access to it: ${ref.url}`)
+  return pull
 }
 
-const FAILED = ["FAILURE", "TIMED_OUT", "CANCELLED", "STARTUP_FAILURE", "ERROR"]
-
-export async function prInfo(url: string): Promise<PrInfo> {
-  const ref = parsePr(url)
-  const raw = await gh([
-    "pr",
-    "view",
-    ref.url,
-    "--json",
-    "number,title,url,state,isDraft,mergeable,reviewDecision,reviews,statusCheckRollup,headRefName,baseRefName,createdAt",
-  ])
-  const data = JSON.parse(raw)
+/** What the board needs of a pull request. Pure, so it can be tested. */
+export function readPrInfo(pull: Raw, ref: PrRef): PrInfo {
   const latest = new Map<string, string>()
-  for (const review of (data.reviews ?? []) as { author?: { login?: string } | null; state: string }[])
-    if (!["COMMENTED", "PENDING", "DISMISSED"].includes(review.state)) latest.set(review.author?.login ?? "", review.state)
+  for (const review of nodes(pull.reviews)) if (!["COMMENTED", "PENDING", "DISMISSED"].includes(review.state)) latest.set(review.author?.login ?? "", review.state)
   const changesRequested = [...latest.values()].includes("CHANGES_REQUESTED")
   const checks = { total: 0, pass: 0, fail: 0, pending: 0, approval: 0, failing: [] as string[] }
-  for (const item of (data.statusCheckRollup ?? []) as Record<string, string>[]) {
+  const contexts = nodes(pull.commits?.nodes?.[0] ? { nodes: pull.commits.nodes[0].commit?.statusCheckRollup?.contexts?.nodes } : undefined)
+  for (const item of contexts) {
     checks.total++
-    const result = item.conclusion || item.state || ""
-    if (item.status === "WAITING" || result === "ACTION_REQUIRED") checks.approval++
-    else if (FAILED.includes(result)) {
-      checks.fail++
-      checks.failing.push(item.name ?? item.context ?? "unnamed check")
-    } else if ((item.status && item.status !== "COMPLETED") || item.state === "PENDING" || item.state === "EXPECTED") checks.pending++
-    else checks.pass++
+    const state = checkState(item)
+    if (state === "fail") checks.failing.push(String(item.name ?? item.context ?? "unnamed check"))
+    checks[state]++
   }
   return {
     url: ref.url,
-    number: data.number,
-    title: data.title,
-    state: data.state,
-    draft: Boolean(data.isDraft),
-    mergeable: data.mergeable ?? "UNKNOWN",
-    review: data.reviewDecision || (changesRequested ? "CHANGES_REQUESTED" : "NONE"),
-    head: data.headRefName,
-    base: data.baseRefName,
-    createdAt: Date.parse(data.createdAt) || Date.now(),
+    number: pull.number,
+    title: pull.title,
+    state: pull.state,
+    draft: Boolean(pull.isDraft),
+    mergeable: pull.mergeable ?? "UNKNOWN",
+    review: pull.reviewDecision || (changesRequested ? "CHANGES_REQUESTED" : "NONE"),
+    head: pull.headRefName,
+    base: pull.baseRefName,
+    createdAt: Date.parse(pull.createdAt) || Date.now(),
     checks,
   }
+}
+
+export async function prInfo(ref: PrRef, api: ForgeApi): Promise<PrInfo> {
+  return readPrInfo(await readPull(api, ref, INFO), ref)
 }
 
 export function boardState(info: PrInfo): StateID | undefined {
@@ -126,11 +116,12 @@ export function describe(info: PrInfo, state: string | undefined) {
   ].join("\n")
 }
 
-let cachedLogin: Promise<string> | undefined
-export const login = () => (cachedLogin ??= gh(["api", "user", "--jq", ".login"]).catch((error) => {
-  cachedLogin = undefined
-  throw error
-}))
+/** The account the token belongs to. */
+export async function whoAmI(api: ForgeApi): Promise<string> {
+  const user = await api.rest("GET", "user")
+  if (!user?.login) throw new Error("GitHub did not say who the token belongs to.")
+  return String(user.login)
+}
 
 const THREADS = `query($owner:String!,$name:String!,$number:Int!){
   repository(owner:$owner,name:$name){ pullRequest(number:$number){
@@ -148,27 +139,14 @@ const clipBody = (body: string) => {
   return flat.length > 1500 ? `${flat.slice(0, 1500)}… (cut)` : flat
 }
 
-export async function conversations(url: string, all: boolean) {
-  const ref = parsePr(url)
-  const raw = await gh([
-    "api",
-    "graphql",
-    "--hostname",
-    ref.host,
-    "-f",
-    `query=${THREADS}`,
-    "-f",
-    `owner=${ref.owner}`,
-    "-f",
-    `name=${ref.repo}`,
-    "-F",
-    `number=${ref.number}`,
-  ])
-  const pr = JSON.parse(raw).data.repository.pullRequest as {
+export function renderConversations(
+  pr: {
     reviewThreads: { nodes: { id: string; isResolved: boolean; isOutdated: boolean; path: string; line: number | null; comments: { nodes: Entry[] } }[] }
     comments: { nodes: Entry[] }
     reviews: { nodes: (Entry & { state: string })[] }
-  }
+  },
+  all: boolean,
+) {
   const who = (author: Author) => author?.login ?? "unknown"
   const threads = pr.reviewThreads.nodes.filter((t) => all || !t.isResolved)
   const lines: string[] = []
@@ -188,93 +166,107 @@ export async function conversations(url: string, all: boolean) {
   return lines.join("\n")
 }
 
+export async function conversations(ref: PrRef, all: boolean, api: ForgeApi) {
+  return renderConversations((await readPull(api, ref, THREADS)) as Parameters<typeof renderConversations>[0], all)
+}
+
 const REPLY = `mutation($thread:ID!,$body:String!){ addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$thread, body:$body}){ comment{ url } } }`
 const RESOLVE = `mutation($thread:ID!){ resolveReviewThread(input:{threadId:$thread}){ thread{ isResolved } } }`
 
-export async function replyToThread(url: string, thread: string, body: string, resolve: boolean) {
-  const ref = parsePr(url)
-  const base = ["api", "graphql", "--hostname", ref.host]
-  const out = JSON.parse(await gh([...base, "-f", `query=${REPLY}`, "-f", `thread=${thread}`, "-f", `body=${body}`]))
+export async function replyToThread(thread: string, body: string, resolve: boolean, api: ForgeApi) {
+  const out = await api.graphql(REPLY, { thread, body })
   const link = out.data.addPullRequestReviewThreadReply.comment.url as string
-  if (resolve) await gh([...base, "-f", `query=${RESOLVE}`, "-f", `thread=${thread}`])
+  if (resolve) await api.graphql(RESOLVE, { thread })
   return { link, resolved: resolve }
 }
 
-export async function createPr(
-  input: { title: string; body: string; base?: string; head?: string; draft?: boolean },
-  cwd: string,
-) {
-  const args = ["pr", "create", "--title", input.title, "--body", input.body]
-  if (input.base) args.push("--base", input.base)
-  if (input.head) args.push("--head", input.head)
-  if (input.draft) args.push("--draft")
-  const out = await gh(args, { cwd, timeoutMs: 120_000 })
-  const url = out.match(/https?:\/\/\S+\/pull\/\d+/)?.[0]
-  if (!url) throw new Error(`gh pr create did not print a PR url: ${out}`)
+/** The repository a git remote url points at: `https://host/owner/repo.git`, `git@host:owner/repo.git`, `ssh://git@host:22/owner/repo`. */
+export function remotePath(remote: string): { host: string; path: string } | undefined {
+  const text = remote.trim()
+  const url = text.match(/^[a-z+]+:\/\/(?:[^@/]+@)?([^/:]+)(?::\d+)?\/(.+)$/i)
+  const scp = text.match(/^(?:[^@/]+@)?([^:/]+):(?!\/\/)(.+)$/)
+  const match = url ?? scp
+  if (!match) return undefined
+  const path = match[2].replace(/\.git$/, "").replace(/^\/+|\/+$/g, "")
+  return path.includes("/") ? { host: match[1].toLowerCase(), path } : undefined
+}
+
+export type NewPr = { title: string; body: string; base?: string; head?: string; draft?: boolean }
+
+/** `where` is the repository and the branch the folder is on, read from git. */
+export async function createPr(input: NewPr, where: { path: string; branch: string | undefined }, api: ForgeApi) {
+  const head = input.head ?? where.branch
+  if (!head) throw new Error("There is no branch to open the pull request from: pass `head`, or check out a branch.")
+  const base = input.base ?? ((await api.rest("GET", `repos/${where.path}`)).default_branch as string | undefined)
+  if (!base) throw new Error("Could not find the repository's default branch: pass `base`.")
+  const made = await api.rest("POST", `repos/${where.path}/pulls`, { title: input.title, body: input.body, head, base, draft: input.draft === true })
+  const url = made?.html_url as string | undefined
+  if (!url) throw new Error("GitHub did not return the pull request's address.")
   return url
 }
 
-export async function commentOnPr(url: string, body: string) {
-  return gh(["pr", "comment", parsePr(url).url, "--body", body])
+export async function commentOnPr(ref: PrRef, body: string, api: ForgeApi) {
+  const made = await api.rest("POST", `repos/${ref.owner}/${ref.repo}/issues/${ref.number}/comments`, { body })
+  return (made?.html_url as string | undefined) ?? ref.url
 }
 
-type Named = { login?: string; name?: string } | null
+const VIEW = `query($owner:String!,$name:String!,$number:Int!,$files:Boolean!){ repository(owner:$owner,name:$name){ pullRequest(number:$number){
+  number title body url state isDraft author{login} baseRefName headRefName createdAt updatedAt mergedAt closedAt additions deletions changedFiles milestone{title}
+  labels(first:50){ nodes{ name } }
+  assignees(first:20){ nodes{ login } }
+  reviewRequests(first:20){ nodes{ requestedReviewer{ __typename ... on User{ login } ... on Team{ name } } } }
+  latestReviews(first:20){ nodes{ author{login} state } }
+  files(first:100) @include(if:$files){ nodes{ path additions deletions } }
+} } }`
 
-export async function viewPr(url: string, files: boolean) {
-  const ref = parsePr(url)
-  const fields = [
-    "number,title,body,url,state,isDraft,author,labels,assignees,reviewRequests,latestReviews",
-    "baseRefName,headRefName,createdAt,updatedAt,mergedAt,closedAt,additions,deletions,changedFiles,milestone",
-    files ? "files" : "",
-  ]
-    .filter(Boolean)
-    .join(",")
-  const data = JSON.parse(await gh(["pr", "view", ref.url, "--json", fields]))
-  const who = (item: Named) => item?.login ?? item?.name ?? "unknown"
-  const list = (items: Named[] | undefined) => (items?.length ? items.map(who).join(", ") : "none")
-  const reviews = (data.latestReviews ?? []) as { author: Named; state: string }[]
-  const dates = [
-    `created ${data.createdAt}`,
-    `updated ${data.updatedAt}`,
-    data.mergedAt ? `merged ${data.mergedAt}` : "",
-    data.closedAt && !data.mergedAt ? `closed ${data.closedAt}` : "",
-  ].filter(Boolean)
+export function renderView(data: Raw, files: boolean): string {
+  const list = (items: string[]) => (items.length ? items.join(", ") : "none")
+  const reviews = nodes(data.latestReviews)
+  const dates = [`created ${data.createdAt}`, `updated ${data.updatedAt}`, data.mergedAt ? `merged ${data.mergedAt}` : "", data.closedAt && !data.mergedAt ? `closed ${data.closedAt}` : ""].filter(Boolean)
   const lines = [
     `#${data.number} ${data.title} (${data.state}${data.isDraft ? ", draft" : ""})`,
     data.url,
-    `Author: ${who(data.author)}`,
+    `Author: ${login(data.author)}`,
     `Branches: ${data.headRefName} -> ${data.baseRefName}`,
-    `Labels: ${(data.labels ?? []).map((l: { name: string }) => l.name).join(", ") || "none"}`,
-    `Assignees: ${list(data.assignees)}`,
-    `Review requested from: ${list(data.reviewRequests)}`,
-    `Latest reviews: ${reviews.length ? reviews.map((r) => `${who(r.author)} ${r.state}`).join(", ") : "none"}`,
+    `Labels: ${nodes(data.labels).map((l) => l.name).join(", ") || "none"}`,
+    `Assignees: ${list(nodes(data.assignees).map(login))}`,
+    `Review requested from: ${list(nodes(data.reviewRequests).map((r) => login(r.requestedReviewer)))}`,
+    `Latest reviews: ${reviews.length ? reviews.map((r) => `${login(r.author)} ${r.state}`).join(", ") : "none"}`,
     data.milestone?.title ? `Milestone: ${data.milestone.title}` : "",
     `Changes: ${data.changedFiles} files, +${data.additions} -${data.deletions}`,
     `Dates: ${dates.join(", ")}`,
   ].filter(Boolean)
   if (files) {
-    const changed = (data.files ?? []) as { path: string; additions: number; deletions: number }[]
+    const changed = nodes(data.files)
     lines.push("", `Files (${changed.length}):`, ...changed.map((f) => `  ${f.path} (+${f.additions} -${f.deletions})`))
   }
   lines.push("", "Description:", (data.body ?? "").trim() || "(empty)")
   return lines.join("\n")
 }
 
-export async function editPr(url: string, input: { title?: string; body?: string }) {
-  const args = ["pr", "edit", parsePr(url).url]
+export async function viewPr(ref: PrRef, files: boolean, api: ForgeApi) {
+  const json = await api.graphql(VIEW, { owner: ref.owner, name: ref.repo, number: ref.number, files })
+  const pull = json.data?.repository?.pullRequest
+  if (!pull) throw new Error(`pull request not found, or no access to it: ${ref.url}`)
+  return renderView(pull, files)
+}
+
+export async function editPr(ref: PrRef, input: { title?: string; body?: string }, api: ForgeApi) {
+  const change: Record<string, string> = {}
   if (input.title !== undefined) {
     const name = input.title.trim()
     if (!name) throw new Error("the title must not be empty")
     if (name.includes("\n")) throw new Error("the title must be a single line")
-    args.push("--title", name)
+    change.title = name
   }
-  if (input.body !== undefined) args.push("--body", input.body)
-  if (args.length === 3) throw new Error("pass a title, a body or both")
-  return gh(args)
+  if (input.body !== undefined) change.body = input.body
+  if (Object.keys(change).length === 0) throw new Error("pass a title, a body or both")
+  await api.rest("PATCH", `repos/${ref.owner}/${ref.repo}/pulls/${ref.number}`, change)
+  return ref.url
 }
 
-export async function closePr(url: string, comment?: string) {
-  const args = ["pr", "close", parsePr(url).url]
-  if (comment?.trim()) args.push("--comment", comment)
-  return gh(args)
+export async function closePr(ref: PrRef, comment: string | undefined, api: ForgeApi) {
+  if (comment?.trim()) await commentOnPr(ref, comment, api)
+  await api.rest("PATCH", `repos/${ref.owner}/${ref.repo}/pulls/${ref.number}`, { state: "closed" })
+  return ref.url
 }
