@@ -18,7 +18,7 @@ raw `gh` and shell, so what you see on the board is what is actually going on.
   (after a confirmation that lists what goes with it).
 - **Pull requests.** `pr_create`, `pr_comment`, `pr_conversations`, `pr_reply`, `pr_edit`, `pr_close`, `pr_view`,
   and `pr_status` talk to the host's API directly (no `gh` or `glab` needed) and keep the board in sync, on GitHub and on GitLab. Raw `gh pr ...` and `glab mr ...` calls are rejected.
-- **Git accounts.** A person adds accounts on the board itself (press `a`, in the terminal panel and on the web page): GitHub or GitLab, `github.com`
+- **Git accounts.** A person adds accounts on the board itself (press `ctrl+a`, in the terminal panel and on the web page): GitHub or GitLab, `github.com`
   or a self-hosted host, with a token pasted into a masked field or imported from an existing `gh` or `glab` login. Each host has a default account and
   each project can pick another one for itself, so a personal and a work login can share a machine. Tokens stay on the machine in a file only its owner can
   read, go only to their own host, and never reach an agent or the model.
@@ -47,7 +47,7 @@ raw `gh` and shell, so what you see on the board is what is actually going on.
 - A phone or tablet works for the web board (touch to tap and scroll, no on-screen keyboard); free-text answers need a keyboard.
 - Linux. The queue reads `/proc` to measure memory and to find a job's processes, and uses cgroup v2 for a memory limit the kernel enforces (without it, the queue only polls).
 - `git`, for the repository and branch that `pr_create` opens a pull request from.
-- An account on each git host you use: add it on the board (press `a`), or set `GITHUB_TOKEN` / `GITLAB_TOKEN` (or `THE_BOARD_TOKEN_<HOST>` for any host). A fine-grained GitHub token needs Pull requests (read and write), Contents, Commit statuses, Checks and Metadata (read); a GitLab token needs the `api` scope.
+- An account on each git host you use: add it on the board (press `ctrl+a`), or set `GITHUB_TOKEN` / `GITLAB_TOKEN` (or `THE_BOARD_TOKEN_<HOST>` for any host). A fine-grained GitHub token needs Pull requests (read and write), Contents, Commit statuses, Checks and Metadata (read); a GitLab token needs the `api` scope.
 - [Bun](https://bun.sh) is only needed to run the tests.
 
 ## Install

@@ -8,7 +8,7 @@ First public release.
   the sign-in form all switch when the setting does, without a reload. The light palette keeps every text color at 4.5:1 or
   more against its page.
 - Git hosts are used through their APIs, not the `gh` and `glab` CLIs, which are no longer needed. The board has a list of git
-  accounts that a person manages on the board itself (press `a`, in the terminal panel and on the web page): add one for GitHub
+  accounts that a person manages on the board itself (press `ctrl+a`, in the terminal panel and on the web page): add one for GitHub
   or GitLab (`github.com`, GitHub Enterprise or a self-hosted GitLab) by pasting a token into a masked field or importing the
   login of an installed `gh` or `glab`; the host checks the token and says whose it is. Each host has a default account, and
   each project can use another one on a host, so a personal and a work login can share a machine. The screen says which scopes a

@@ -114,12 +114,19 @@ if (scriptPath) {
         ArrowUp: { key: "ArrowUp", code: "ArrowUp", vk: 38 },
         Backspace: { key: "Backspace", code: "Backspace", vk: 8 },
       }
-      const info = keys[argument] ?? (argument.length === 1
-        ? { key: argument, code: /[a-z]/i.test(argument) ? `Key${argument.toUpperCase()}` : "", vk: argument.toUpperCase().charCodeAt(0), text: argument }
+      // key ctrl+a, key alt+x, key ctrl+shift+p: modifiers first, then the key as above.
+      const parts = argument.split("+")
+      const name = parts.pop()!
+      const mods = parts.map((m) => m.toLowerCase())
+      const modifiers = (mods.includes("alt") ? 1 : 0) | (mods.includes("ctrl") ? 2 : 0) | (mods.includes("meta") ? 4 : 0) | (mods.includes("shift") ? 8 : 0)
+      const info = keys[name] ?? (name.length === 1
+        ? { key: name, code: /[a-z]/i.test(name) ? `Key${name.toUpperCase()}` : "", vk: name.toUpperCase().charCodeAt(0), text: name }
         : undefined)
       if (!info) throw new Error(`unknown key "${argument}" in ${scriptPath}`)
-      await send("Input.dispatchKeyEvent", { type: "keyDown", key: info.key, code: info.code, windowsVirtualKeyCode: info.vk, text: info.text })
-      await send("Input.dispatchKeyEvent", { type: "keyUp", key: info.key, code: info.code, windowsVirtualKeyCode: info.vk })
+      // A key with ctrl or alt held sends no text, as a real keyboard does.
+      const text = modifiers & (1 | 2 | 4) ? undefined : info.text
+      await send("Input.dispatchKeyEvent", { type: "keyDown", key: info.key, code: info.code, windowsVirtualKeyCode: info.vk, text, modifiers })
+      await send("Input.dispatchKeyEvent", { type: "keyUp", key: info.key, code: info.code, windowsVirtualKeyCode: info.vk, modifiers })
     } else if (command === "fill") {
       // fill <css selector> <text>: set a form field's value (the text may come from $ENV_NAME)
       const [selector, ...words] = argument.split(" ")

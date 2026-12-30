@@ -61,7 +61,7 @@ export interface WebHostOptions {
   touch?: boolean
   /** The page was not loaded over https from this machine, so a token typed into it crosses the network in the clear. */
   insecure?: boolean
-  /** Offer the accounts screen in the project dialog (and on the "a" key). The screen itself is the board view's "the-board.account" command. */
+  /** Offer the accounts screen in the project dialog (and on ctrl+a). The screen itself is the board view's "the-board.account" command. */
   accounts?: boolean
   /** Whether the page is on screen. Reactive. A hidden board does not poll or reload (see trackVisibility). */
   visible?: () => boolean
@@ -121,7 +121,6 @@ export function createWebHost(options: WebHostOptions) {
       key.preventDefault?.()
       return
     }
-    if (key.ctrl || key.meta) return
     const commands = layers.flatMap((layer) => layer())
     if (dialog()) {
       if (selectKeys) {
@@ -134,7 +133,7 @@ export function createWebHost(options: WebHostOptions) {
         if (key.name === "down") return selectKeys.move(1)
         if (key.name === "return") return selectKeys.accept()
       }
-      const match = commands.find((command) => command.dialog && command.bind === key.name && (command.enabled?.() ?? true))
+      const match = commands.find((command) => command.dialog && command.bind && bindMatches(command.bind, key) && (command.enabled?.() ?? true))
       if (match) {
         key.preventDefault?.()
         return match.run()
@@ -146,7 +145,7 @@ export function createWebHost(options: WebHostOptions) {
       }
       return
     }
-    const match = commands.find((command) => !command.dialog && command.bind === key.name && (command.enabled?.() ?? true))
+    const match = commands.find((command) => !command.dialog && command.bind && bindMatches(command.bind, key) && (command.enabled?.() ?? true))
     if (match) {
       key.preventDefault?.()
       match.run()
@@ -421,16 +420,16 @@ export function createWebHost(options: WebHostOptions) {
     setDirectory(picked)
   }
   layers.push(() => [
-    { id: "the-board.project", title: "Board: switch project", bind: "p", palette: true, run: () => void chooseProject() },
-    ...(options.onSignOut ? [{ id: "the-board.signout", title: "Board: sign out", bind: "o", palette: true, run: () => options.onSignOut!() }] : []),
+    { id: "the-board.project", title: "Board: switch project", bind: "ctrl+p", palette: true, run: () => void chooseProject() },
+    ...(options.onSignOut ? [{ id: "the-board.signout", title: "Board: sign out", bind: "ctrl+o", palette: true, run: () => options.onSignOut!() }] : []),
   ])
 
   const ProjectBar = () => {
     const dimensions = useTerminalDimensions()
     const narrow = () => dimensions().width < 70
-    const signOut = () => (options.onSignOut ? (narrow() ? "  sign out" : "  o sign out").length : 0)
+    const signOut = () => (options.onSignOut ? (narrow() ? "  sign out" : "  ctrl+o sign out").length : 0)
     // The path takes what the label, the hints and the padding leave, and keeps its end when it is longer.
-    const room = () => Math.max(8, dimensions().width - 2 - "Project: ".length - (narrow() ? 0 : "p switch".length) - signOut() - 1)
+    const room = () => Math.max(8, dimensions().width - 2 - "Project: ".length - (narrow() ? 0 : "ctrl+p switch".length) - signOut() - 1)
     return (
     <box
       flexDirection="row"
@@ -446,14 +445,14 @@ export function createWebHost(options: WebHostOptions) {
       <text fg={theme.action} wrapMode="none" flexShrink={1}>{fitStart(directory() ?? "default", room())}</text>
       <box flexGrow={1} />
       <Show when={!narrow()}>
-        <text fg={theme.text.muted}>p switch</text>
+        <text fg={theme.text.muted}>ctrl+p switch</text>
       </Show>
       <Show when={options.onSignOut}>
         <box onMouseUp={(event: { stopPropagation(): void }) => {
           event.stopPropagation()
           options.onSignOut!()
         }}>
-          <text fg={theme.text.muted} flexShrink={0}>{narrow() ? "  sign out" : "  o sign out"}</text>
+          <text fg={theme.text.muted} flexShrink={0}>{narrow() ? "  sign out" : "  ctrl+o sign out"}</text>
         </box>
       </Show>
     </box>

@@ -621,7 +621,7 @@ export function Board(props: { host: BoardHost }) {
         else host.toast("No agent is waiting for you.")
       },
     },
-    { id: "the-board.account", title: "Board: git account of this project", bind: "a", palette: true, run: () => void accountsScreen.switchAccount(account()) },
+    { id: "the-board.account", title: "Board: git account of this project", bind: "ctrl+a", palette: true, run: () => void accountsScreen.switchAccount(account()) },
     { id: "the-board.tab.prs", title: "Board: PRs", bind: "1", run: () => void setTab("prs") },
     { id: "the-board.tab.questions", title: "Board: Questions", bind: "2", run: () => void setTab("questions") },
     { id: "the-board.tab.next", title: "Board: next tab", bind: "tab", run: flip },
@@ -672,7 +672,6 @@ export function Board(props: { host: BoardHost }) {
       },
     },
     { id: "the-board.close", title: "Board: close", bind: "escape", run: close },
-    { id: "the-board.close.q", title: "Board: close (q)", bind: "q", hidden: true, run: close },
   ])
   const groups = createMemo(() =>
     snapStates()
@@ -832,7 +831,7 @@ export function Board(props: { host: BoardHost }) {
 
   // The same tabs at every width, with the same padding: [  1 PRs (3)  ]. On a narrow screen they flow onto a second row as
   // whole tabs, so none is ever torn apart; the key hint, which would wrap, is left out.
-  // The account this project signs in to its git host with: shown on the tab row, and switched with "a" or by tapping it.
+  // The account this project signs in to its git host with: shown on the tab row, and switched with ctrl+a or by tapping it.
   const account = () => snapshot().account ?? NO_ACCOUNT
   const accountText = () => {
     const current = account()
@@ -867,7 +866,7 @@ export function Board(props: { host: BoardHost }) {
             <Show when={accountText()}>
               <box flexDirection="row" gap={1} onMouseUp={() => void accountsScreen.switchAccount(account())}>
                 <text fg={account().state === "none" ? color("warning") : theme.text.base} wrapMode="none">{accountText()}</text>
-                <text fg={color("muted")} wrapMode="none">a</text>
+                <text fg={color("muted")} wrapMode="none">ctrl+a</text>
               </box>
             </Show>
             <text fg={color("muted")}>tab switch · esc close</text>
