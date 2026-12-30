@@ -198,7 +198,7 @@ export function createHttpApi(
           const active = row.time?.active ?? 0
           const known = byDirectory.get(row.canonical)
           if (known && known.active >= active) continue
-          byDirectory.set(row.canonical, { id: row.id ?? "", directory: row.canonical, name: row.canonical.split("/").filter(Boolean).at(-1) ?? "/", active })
+          byDirectory.set(row.canonical, { id: row.id ?? "", directory: row.canonical, name: row.canonical.split(/[\\/]/).filter(Boolean).at(-1) ?? "/", active })
         }
         const result = [...byDirectory.values()].sort((a, b) => b.active - a.active)
         projectCache = { at: now(), rows: result }

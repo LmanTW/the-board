@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { mkdtempSync, readFileSync, statSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { tmpdir, userInfo } from "node:os"
 import { join } from "node:path"
 import { AccountStore, envNames, hostEnvName } from "../src/forge/accounts.ts"
 import { createForgeApi, endpoints, ForgeError, NotSignedInError } from "../src/forge/http.ts"
@@ -140,7 +140,14 @@ describe("the file", () => {
   test("only its owner can read it, and what was saved is there after a restart", () => {
     const { accounts, file } = store()
     add(accounts, "alma")
-    expect(statSync(file).mode & 0o777).toBe(0o600)
+    if (process.platform === "win32") {
+      const listing = Bun.spawnSync(["icacls", file], { windowsHide: true }).stdout.toString()
+      const rights = listing.match(/\S+:(\(\w+\))+/g) ?? []
+      // Says which entries are there when it is not the owner alone: a count shows nothing of who else can read the file.
+      if (rights.length !== 1) throw new Error(`Expected the owner alone in the access list of ${file}, got ${rights.length} entries: ${JSON.stringify(listing)}`)
+      const me = Bun.spawnSync(["whoami"], { windowsHide: true }).stdout.toString().trim().toLowerCase()
+      expect(rights[0]!.toLowerCase()).toBe(`${me}:(f)`)
+    } else expect(statSync(file).mode & 0o777).toBe(0o600)
     const again = new AccountStore({ file, env: {}, cli: false })
     expect(again.resolve("p", "github.com", "github")!.token).toBe("tok-alma")
   })

@@ -4,8 +4,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { CommandQueue } from "../src/queue.ts"
 
-// Two OpenCode servers on one machine share the queue's folder. Pid 1 stands for the other server: it is alive and not us.
-const OTHER = 1
+// Two OpenCode servers on one machine share the queue's folder. Pid 1 (on Windows our parent) stands for the other server: it is alive and not us.
+const OTHER = process.platform === "win32" ? process.ppid : 1
 const dir = () => mkdtempSync(join(tmpdir(), "board-lock-"))
 const lockOf = (logDir: string) => join(logDir, "queue.lock")
 const job = (over: Record<string, unknown> = {}) => ({ command: "echo hi", wrapped: "echo hi", description: "Say hi", weight: "light" as const, cwd: tmpdir(), sessionID: "ses_x", projectID: "p", ...over })
@@ -34,7 +34,7 @@ test("a queue whose lock another live server holds only shows the queue and chan
   try {
     expect(queue.standby).toBe(true)
     expect(queue.snapshot("p").jobs.map((j) => j.id)).toEqual(["q7"])
-    expect(() => queue.runInBackground(job())).toThrow(/another OpenCode server \(pid 1\)/)
+    expect(() => queue.runInBackground(job())).toThrow(`another OpenCode server (pid ${OTHER})`)
     expect(() => queue.stop("q7", "p")).toThrow(/another OpenCode server/)
     expect(queue.stopTagged("p", () => true)).toBe(0)
     expect(readFileSync(join(logDir, "state.json"), "utf8")).toBe(state)

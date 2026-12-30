@@ -1,5 +1,6 @@
 import { weightNote } from "../advice.js"
 import { loopScript, quote, type Weight } from "../queue.js"
+import { WINDOWS } from "../windows.js"
 import { requireCapital, text, type Editor, type Services } from "./context.js"
 
 export function registerQueueTools(editor: Editor, { ctx, queue, projectID, envFile, sessionInfo }: Services) {
@@ -34,7 +35,7 @@ export function registerQueueTools(editor: Editor, { ctx, queue, projectID, envF
     input: {
       type: "object",
       properties: {
-        command: { type: "string", description: "Shell command, run with bash -c." },
+        command: { type: "string", description: WINDOWS ? "Shell command, run with bash -c in Git Bash. Write paths with forward slashes, such as C:/Users/me, and start PowerShell yourself with pwsh -Command." : "Shell command, run with bash -c." },
         description: {
           type: "string",
           description: "Short label shown on the board's queue: 2 to 5 words, at most 40 characters, on a single line that does not wrap. Must start with a capital letter.",

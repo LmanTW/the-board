@@ -2,16 +2,31 @@
 //
 // The page is public (it holds code, no data); everything it reads goes through OpenCode's API, which checks
 // credentials. A browser that is already signed in to OpenCode sends its session cookie and needs nothing more.
-// Otherwise the page asks for the server password once and turns it into the same session cookie that
-// `opencode pair` creates (POST /api/pair, then GET /auth/connect/<code>), so the password is not kept in the page.
-// If that exchange is refused the password stays in memory for this page load only.
+// Otherwise the page asks for the server password once and trades it the way `opencode pair` does (POST /api/pair,
+// then GET /auth/connect/<code>), so the password is not kept. The session cookie it sets is HttpOnly, so it is the first choice.
+// Where the browser ends up with no cookie (a tunnel that rewrites the Host header, or a server that only gives tokens) the page asks for
+// a token and keeps it in local storage, to sign in with after a reload. If the exchange is refused the password stays in memory for
+// this page load only.
 
 export interface SignInResult {
-  /** Set only when no session cookie could be created: the page then sends this password itself. */
+  /** Set when there is no session cookie: the page sends this token or password itself. */
   password?: string
 }
 
 type Fetch = typeof fetch
+
+type TokenStore = Pick<Storage, "getItem" | "setItem" | "removeItem">
+
+const TOKEN_KEY = "the-board.token"
+
+// Reading `localStorage` throws where the browser blocks site data.
+const browserStorage = (): TokenStore | undefined => {
+  try {
+    return globalThis.localStorage
+  } catch {
+    return undefined
+  }
+}
 
 const basic = (password: string) => {
   const bytes = new TextEncoder().encode(`opencode:${password}`)
@@ -32,43 +47,85 @@ export async function passwordWorks(password: string, send: Fetch = fetch) {
   return response?.status === 200
 }
 
+async function pairCode(password: string, send: Fetch) {
+  const pair = await send("/api/pair", {
+    method: "POST",
+    headers: { authorization: basic(password), "content-type": "application/json" },
+    body: "{}",
+    credentials: "omit",
+  })
+  if (!pair.ok) return undefined
+  const body = (await pair.json()) as { code?: string; data?: { code?: string } }
+  return body.code ?? body.data?.code
+}
+
+const connect = (code: string, accept: string, send: Fetch) =>
+  send(`/auth/connect/${encodeURIComponent(code)}`, {
+    headers: { accept },
+    redirect: "manual",
+    credentials: "same-origin",
+  })
+
+const tokenOf = async (response: Response) => {
+  if (!response.ok) return undefined
+  const body = (await response.json().catch(() => undefined)) as { token?: string; data?: { token?: string } } | undefined
+  return body?.token ?? body?.data?.token
+}
+
 /**
- * Trades a good password for a session cookie. Resolves true when the browser now holds one. The connect link
- * answers a browser (Accept: text/html) with a redirect and a Set-Cookie header; the redirect is not followed.
+ * Trades a good password for a session cookie, or, when the server gives none, for a token. Resolves to what the page signs in with
+ * ({} for the cookie, { password: token } for a token), or undefined when the server gave neither.
+ *
+ * The cookie comes first: it is HttpOnly, so no script on the page can read it, and the browser ends it with the session. A token has
+ * to be kept where the page can read it, so it is only for a server that cannot set a cookie, or a connection that loses it (a tunnel
+ * that rewrites the Host header makes the browser refuse the cookie). Asked for a page (Accept: text/html), the connect link answers
+ * with a redirect and a Set-Cookie header; the redirect is not followed. A server that answers with a token instead is asked once more
+ * for JSON, because a code works once.
  */
-export async function exchangeForSession(password: string, send: Fetch = fetch) {
+export async function exchangeForSession(password: string, send: Fetch = fetch): Promise<SignInResult | undefined> {
   try {
-    const pair = await send("/api/pair", {
-      method: "POST",
-      headers: { authorization: basic(password), "content-type": "application/json" },
-      body: "{}",
-      credentials: "omit",
-    })
-    if (!pair.ok) return false
-    const body = (await pair.json()) as { code?: string; data?: { code?: string } }
-    const code = body.code ?? body.data?.code
-    if (!code) return false
-    await send(`/auth/connect/${encodeURIComponent(code)}`, {
-      headers: { accept: "text/html" },
-      redirect: "manual",
-      credentials: "same-origin",
-    })
-    return await hasSession(send)
+    const code = await pairCode(password, send)
+    if (!code) return undefined
+    const first = await connect(code, "text/html", send)
+    if (await hasSession(send)) return {}
+    // Some servers answer the page request with the token itself.
+    const given = await tokenOf(first)
+    if (given) return (await passwordWorks(given, send)) ? { password: given } : undefined
+    const next = await pairCode(password, send)
+    if (!next) return undefined
+    const token = await tokenOf(await connect(next, "application/json", send))
+    return token && (await passwordWorks(token, send)) ? { password: token } : undefined
   } catch {
-    return false
+    return undefined
   }
 }
 
-/** Signs in without any form when the cookie is already there, or with a known password. */
-export async function signInQuietly(send: Fetch = fetch): Promise<SignInResult | undefined> {
-  return (await hasSession(send)) ? {} : undefined
+/** Signs in without any form when the cookie is already there, or with a stored token. */
+export async function signInQuietly(send: Fetch = fetch, storage = browserStorage()): Promise<SignInResult | undefined> {
+  if (await hasSession(send)) return {}
+  const token = storage?.getItem(TOKEN_KEY)
+  if (!token) return undefined
+  if (await passwordWorks(token, send)) return { password: token }
+  storage?.removeItem(TOKEN_KEY)
+  return undefined
 }
 
 /** One password check: returns an error message, or the result when the password is accepted. */
-export async function submitPassword(password: string, send: Fetch = fetch): Promise<SignInResult | string> {
+export async function submitPassword(
+  password: string,
+  send: Fetch = fetch,
+  storage = browserStorage(),
+): Promise<SignInResult | string> {
   if (!password) return "Enter the OpenCode server password."
   if (!(await passwordWorks(password, send))) return "That password was not accepted."
-  return (await exchangeForSession(password, send)) ? {} : { password }
+  const result = await exchangeForSession(password, send)
+  if (!result) return { password }
+  try {
+    // A cookie makes a kept token needless, and an old one should not outlive it.
+    if (result.password) storage?.setItem(TOKEN_KEY, result.password)
+    else storage?.removeItem(TOKEN_KEY)
+  } catch {}
+  return result
 }
 
 const STYLE = `

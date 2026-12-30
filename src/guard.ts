@@ -1,10 +1,10 @@
-const RAW_PR = /(^|[\s;&|(`])gh\s+(?:-[^\s]+\s+)*pr\s+(create|comment|review|edit|ready|close|reopen|merge|checks|status|view|lock|unlock|update-branch)\b/
-const RAW_API = /(^|[\s;&|(`])gh\s+api\b[^\n]*(\/pulls?\/|\/pulls\b|addPullRequest|resolveReviewThread|reviewThreads|pullRequest\()/
-const RAW_MR = /(^|[\s;&|(`])glab\s+(?:-[^\s=]+(?:=\S+|\s+[^\s-]\S*)?\s+)*mr\s+(create|new|note|update|close|reopen|merge|approve|revoke|rebase|subscribe|unsubscribe|view|todo|delete)\b/
-const RAW_GLAB_API = /(^|[\s;&|(`])glab\s+api\b[^\n]*(merge_requests|mergeRequest|discussion|resolveReviewThread)/
+const RAW_PR = /(^|[\s;&|(`\\/])gh(?:\.exe)?[\"']?\s+(?:-[^\s]+\s+)*pr\s+(create|comment|review|edit|ready|close|reopen|merge|checks|status|view|lock|unlock|update-branch)\b/
+const RAW_API = /(^|[\s;&|(`\\/])gh(?:\.exe)?[\"']?\s+api\b[^\n]*(\/pulls?\/|\/pulls\b|addPullRequest|resolveReviewThread|reviewThreads|pullRequest\()/
+const RAW_MR = /(^|[\s;&|(`\\/])glab(?:\.exe)?[\"']?\s+(?:-[^\s=]+(?:=\S+|\s+[^\s-]\S*)?\s+)*mr\s+(create|new|note|update|close|reopen|merge|approve|revoke|rebase|subscribe|unsubscribe|view|todo|delete)\b/
+const RAW_GLAB_API = /(^|[\s;&|(`\\/])glab(?:\.exe)?[\"']?\s+api\b[^\n]*(merge_requests|mergeRequest|discussion|resolveReviewThread)/
 
 // The accounts file holds tokens. The board's tools never need an agent to read it, and an agent has no business with a login.
-const TOKEN_FILE = /the-board[\/]accounts\.json|(?:gh\s+auth\s+token|glab\s+config\s+get\s+token|glab\s+auth\s+status\s+[^\n]*(?:-t|--show-token))/
+const TOKEN_FILE = /the-board[\\/]+accounts\.json|(?:gh(?:\.exe)?[\"']?\s+auth\s+token|glab(?:\.exe)?[\"']?\s+config\s+get\s+token|glab(?:\.exe)?[\"']?\s+auth\s+status\s+[^\n]*(?:-t|--show-token))/
 
 export function rawPrCommand(command: string) {
   return RAW_PR.test(command) || RAW_API.test(command) || RAW_MR.test(command) || RAW_GLAB_API.test(command)

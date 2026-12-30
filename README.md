@@ -45,7 +45,7 @@ raw `gh` and shell, so what you see on the board is what is actually going on.
 
 - OpenCode 2.x.
 - A phone or tablet works for the web board (touch to tap and scroll, no on-screen keyboard); free-text answers need a keyboard.
-- Linux. The queue reads `/proc` to measure memory and to find a job's processes, and uses cgroup v2 for a memory limit the kernel enforces (without it, the queue only polls).
+- Linux or Windows. On Linux the queue reads `/proc` to measure memory and to find a job's processes, and uses cgroup v2 for a memory limit the kernel enforces (without it, the queue only polls). On Windows it runs commands in Git Bash, so [Git for Windows](https://git-scm.com) is needed, and uses a job object for the priority, the memory limit and stopping a job.
 - `git`, for the repository and branch that `pr_create` opens a pull request from.
 - An account on each git host you use: add it on the board (press `ctrl+a`), or set `GITHUB_TOKEN` / `GITLAB_TOKEN` (or `THE_BOARD_TOKEN_<HOST>` for any host). A fine-grained GitHub token needs Pull requests (read and write), Contents, Commit statuses, Checks and Metadata (read); a GitLab token needs the `api` scope.
 - [Bun](https://bun.sh) is only needed to run the tests.

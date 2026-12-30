@@ -71,9 +71,10 @@ const openInBrowser = (context: Context, url: string) => {
   }
   if (process.env.SSH_CONNECTION || process.env.SSH_TTY || process.env.SSH_CLIENT) return fallback(true)
   const [cmd, args]: [string, string[]] =
-    process.platform === "darwin" ? ["open", [url]] : process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] : ["xdg-open", [url]]
+    process.platform === "darwin" ? ["open", [url]] : process.platform === "win32" ? ["rundll32", ["url.dll,FileProtocolHandler", url]] : ["xdg-open", [url]]
   try {
-    const child = spawn(cmd, args, { detached: true, stdio: "ignore" })
+    // Not `cmd /c start`: cmd reads an "&" in the address (GitLab's token page has one) as the end of the command.
+    const child = spawn(cmd, args, { detached: true, stdio: "ignore", windowsHide: true })
     child.on("error", () => fallback())
     child.on("exit", (code) => {
       if (code !== 0) fallback()
