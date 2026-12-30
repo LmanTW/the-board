@@ -18,6 +18,8 @@ import { TheBoard } from "./rpc.js"
 import { STATES } from "./states.js"
 import { BoardStore } from "./store.js"
 import { buildAgents, runningJobs, type SessionTimes } from "./agents.js"
+import { diffParts } from "./sync-server.js"
+import { splitSnapshot } from "./sync.js"
 import { TaskStore, deletionScope, normalizeTaskId, roadmapReminder, staleTasks } from "./tasks.js"
 import { installBoardRoute } from "./web/serve-hook.js"
 
@@ -58,25 +60,32 @@ export default Plugin.define({
       return value
     }
 
+    const board = async () => {
+      const named = await names.all()
+      const [allTasks, entries] = await Promise.all([tasks.list(), store.list()])
+      const queueSnapshot = queue.snapshot(projectID)
+      const times: Record<string, SessionTimes | null | undefined> = {}
+      await Promise.all(Object.keys(named).map(async (id) => void (times[id] = await sessionTimes(id))))
+      return {
+        states: STATES.map((s) => ({ ...s })),
+        entries: entries.map((e) => ({ ...e, agent: (e.sessionID && named[e.sessionID]) || null })),
+        tasks: allTasks.map((t) => ({ ...t, agent: t.archived ? null : (t.sessionID && named[t.sessionID]) || null })),
+        questions: await questions.list(),
+        agents: buildAgents({ names: named, tasks: allTasks, entries, times, running: runningJobs(queueSnapshot.jobs), now: Date.now() }),
+        queue: {
+          ...queueSnapshot,
+          jobs: queueSnapshot.jobs.map((j) => ({ ...j, agent: named[j.sessionID] || null })),
+          recent: queueSnapshot.recent.map((r) => ({ ...r, agent: (r.sessionID && named[r.sessionID]) || null })),
+        },
+      }
+    }
+
     const registration = await ctx.rpc.register(TheBoard, {
-      list: async () => {
-        const named = await names.all()
-        const [allTasks, entries] = await Promise.all([tasks.list(), store.list()])
-        const queueSnapshot = queue.snapshot(projectID)
-        const times: Record<string, SessionTimes | null | undefined> = {}
-        await Promise.all(Object.keys(named).map(async (id) => void (times[id] = await sessionTimes(id))))
-        return {
-          states: STATES.map((s) => ({ ...s })),
-          entries: entries.map((e) => ({ ...e, agent: (e.sessionID && named[e.sessionID]) || null })),
-          tasks: allTasks.map((t) => ({ ...t, agent: t.archived ? null : (t.sessionID && named[t.sessionID]) || null })),
-          questions: await questions.list(),
-          agents: buildAgents({ names: named, tasks: allTasks, entries, times, running: runningJobs(queueSnapshot.jobs), now: Date.now() }),
-          queue: {
-            ...queueSnapshot,
-            jobs: queueSnapshot.jobs.map((j) => ({ ...j, agent: named[j.sessionID] || null })),
-            recent: queueSnapshot.recent.map((r) => ({ ...r, agent: (r.sessionID && named[r.sessionID]) || null })),
-          },
-        }
+      list: () => board(),
+      // Only what the caller asked for and does not already hold, so a reload that changes nothing sends almost nothing.
+      sync: async (input) => {
+        const { have, want } = input as { have: Record<string, string>; want: string[] }
+        return diffParts(splitSnapshot(await board()), have ?? {}, want ?? [])
       },
       remove: async (input) => {
         await store.remove((input as { url: string }).url)

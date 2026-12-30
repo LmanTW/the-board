@@ -10,7 +10,11 @@ import type { Snapshot } from "../board.js"
 
 /** The calls the view makes to the board server. Mirrors the TheBoard RPC in ../rpc.ts. */
 export interface BoardApi {
-  list(): Promise<Snapshot>
+  /**
+   * The board. `tab` says which tab is on screen: a source that can send less (the web board's) sends only what that tab reads
+   * and what is common to all, and the rest of the snapshot is what it was. Leave it out, or ignore it, to get everything.
+   */
+  list(tab?: string): Promise<Snapshot>
   /** The last snapshot of a project (the current one when none is named), if one is kept: shown at once while `list` fetches the new one. */
   cached?(directory?: string): Snapshot | undefined
   remove(input: { url: string }): Promise<unknown>

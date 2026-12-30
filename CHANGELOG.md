@@ -7,6 +7,16 @@ First public release.
 - The web board follows the browser's light or dark setting, live: the board's colors, the page behind it, the scrollbars and
   the sign-in form all switch when the setting does, without a reload. The light palette keeps every text color at 4.5:1 or
   more against its page.
+- The web board asks for less still. It loads the board in pieces (`sync`): it tells the server which version (a short hash) it
+  holds of each piece and gets back only the pieces that changed, so a reload that changes nothing costs about 15 bytes
+  instead of the 5.8 KB (32 KB uncompressed) the whole board came to. It loads only the pieces the open tab reads, plus
+  what every tab shows (the queue, the questions, the tab counts, which the server now counts); opening another tab loads
+  its pieces then. A piece that changes on every reading (the load figures) is a piece of its own, and an agent that is at
+  work no longer changes with the clock, so the big lists stay the same from one reading to the next. A command in the
+  queue is sent with what the board draws of it, not its command line, folder or log path. One request is out at a time
+  (what arrives meanwhile is one request after it), and the poll that keeps the load figures fresh runs every 14 seconds on
+  a quiet board and every 5 on the Agents tab or while commands are queued. The hashes are kept with the saved boards, so
+  a page load starts from them too. An older plugin without `sync` is still served the whole board.
 - The web board uses much less network and feels faster:
   - The script and wasm are minified and sent with brotli where the browser takes it (gzip otherwise): about 930 KB on a cold
     load instead of 1.29 MB. The brotli copy is made once, in the background, when the file is first seen.

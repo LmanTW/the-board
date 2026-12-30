@@ -22,16 +22,28 @@ const options = (fetcher: typeof fetch) => ({ baseUrl: "http://server:1/", passw
 
 describe("createHttpApi", () => {
   test("posts the RPC to the plugin route with Basic auth and the project directory", async () => {
-    const server = fakeServer(() => Response.json({ output: { questions: [] } }))
+    const server = fakeServer(() => Response.json({ output: { changed: {} } }))
     const api = createHttpApi(options(server.fetcher))
-    const result = await api.list()
-    expect(result).toEqual({ questions: [] } as any)
+    await api.list("prs")
     const [call] = server.calls
-    expect(call!.url).toBe("http://server:1/api/rpc/the-board/list")
+    expect(call!.url).toBe("http://server:1/api/rpc/the-board/sync")
     expect(call!.method).toBe("POST")
     expect(call!.headers["x-opencode-directory"]).toBe("/work/app")
     expect(call!.headers.authorization).toBe(`Basic ${btoa("opencode:p@ss:word")}`)
-    expect(call!.body).toEqual({ input: {} })
+    // nothing is held yet, so nothing is claimed; the PRs tab wants what every tab wants plus its own
+    expect(call!.body).toEqual({ input: { have: {}, want: ["states", "questions", "jobs", "recent", "usage", "counts", "entries", "tasks"] } })
+  })
+
+  test("a server that has no sync is asked for the whole board, once, and then asked for it directly", async () => {
+    const server = fakeServer((call) =>
+      call.url.endsWith("/sync")
+        ? new Response('{"_tag":"RpcError","type":"rpc.method_not_found","message":"Unknown RPC method: the-board.sync"}', { status: 400 })
+        : Response.json({ output: { questions: [] } }),
+    )
+    const api = createHttpApi(options(server.fetcher))
+    expect(await api.list("prs")).toEqual({ questions: [] } as any)
+    await api.list("prs")
+    expect(server.calls.map((call) => call.url.split("/").pop())).toEqual(["sync", "list", "list"])
   })
 
   test("sends each action's input under input", async () => {
@@ -52,7 +64,7 @@ describe("createHttpApi", () => {
   test("turns a non-2xx answer into an error that names the method and status", async () => {
     const server = fakeServer(() => new Response("unauthorized", { status: 401 }))
     const api = createHttpApi(options(server.fetcher))
-    await expect(api.list()).rejects.toThrow("answered 401 to list: unauthorized")
+    await expect(api.list()).rejects.toThrow("answered 401 to sync: unauthorized")
   })
 
   test("calls listeners on connect and on board updates, and ignores other events", async () => {
@@ -113,7 +125,7 @@ describe("createHttpApi", () => {
   })
 
   test("setDirectory changes the project of every later call", async () => {
-    const server = fakeServer(() => Response.json({ output: {} }))
+    const server = fakeServer(() => Response.json({ output: { changed: {} } }))
     const api = createHttpApi(options(server.fetcher))
     await api.list()
     api.setDirectory("/work/other")

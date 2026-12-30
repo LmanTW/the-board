@@ -1,5 +1,5 @@
-import type { JobInfo, Recent } from "./queue"
 import type { AgentInfo } from "./agents"
+import type { Counts, JobRow, RecentRow } from "./sync"
 import type { Question } from "./questions"
 import type { Entry } from "./store"
 import type { Task } from "./tasks"
@@ -16,9 +16,14 @@ export type Snapshot = {
     freeMemoryMb: number
     memPercent: number
     cpuPercent: number
-    jobs: JobInfo[]
-    recent: Recent[]
+    jobs: JobRow[]
+    recent: RecentRow[]
   }
+  /**
+   * What the tab labels show, counted where the whole board is known. Left out by a source that sends the whole board (the
+   * TUI), and then the view counts the lists itself. A web board that loads only the open tab's parts needs it.
+   */
+  counts?: Counts
 }
 
 export const emptySnapshot: Snapshot = {

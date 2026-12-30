@@ -2,6 +2,7 @@
 import { RGBA } from "@opentui/core"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
 import { emptySnapshot, shareStructure, type Snapshot } from "../board.js"
+import { countsOf } from "../sync.js"
 import { buildRoadmap } from "../roadmap.js"
 import { isActive, lastSeen } from "../agents.js"
 import { canArchive, deletionScope, TASK_STATUSES, type Task } from "../tasks.js"
@@ -51,6 +52,8 @@ export function Board(props: { host: BoardHost }) {
 
   let latest = 0
   let lastLoad = 0
+  let inFlight = false
+  let again = false
   let unsubscribe: (() => void) | undefined
   const subscribe = () => {
     unsubscribe?.()
@@ -60,15 +63,27 @@ export function Board(props: { host: BoardHost }) {
   const hidden = () => host.visible?.() === false
   const load = () => {
     if (hidden()) return
+    // One request at a time: what arrives while one is out is a single request after it, however many events came.
+    if (inFlight) {
+      again = true
+      return
+    }
+    inFlight = true
+    again = false
     lastLoad = Date.now()
     const ticket = ++latest
+    // Only what the open tab shows is loaded (and what every tab shows); a tab that is opened loads its own part then.
     void api
-      .list()
+      .list(tab())
       .then((next) => {
         if (ticket === latest) setSnapshot((previous) => shareStructure(previous, next))
       })
       .catch(() => {
         if (ticket === latest) subscribe()
+      })
+      .finally(() => {
+        inFlight = false
+        if (again) load()
       })
   }
   createEffect(
@@ -79,10 +94,14 @@ export function Board(props: { host: BoardHost }) {
         setSnapshot(api.cached?.(host.directory()) ?? emptySnapshot)
         setSelectedTask(undefined)
         subscribe()
+        // A request still out is for the project that was left: the new one gets its own.
+        inFlight = false
         load()
       },
     ),
   )
+  // A tab that is opened loads what it shows, at once. Only the parts the board does not already hold travel.
+  createEffect(on(tab, () => load(), { defer: true }))
   createEffect(
     on(
       () => !hidden(),
@@ -93,9 +112,11 @@ export function Board(props: { host: BoardHost }) {
     ),
   )
   onCleanup(() => unsubscribe?.())
-  // The poll keeps what no event announces fresh (the load figures, "active 3m ago"). A load that an event just caused makes it needless.
+  // The poll keeps fresh what no event announces: the load figures, and which agents are at work. Events make most loads
+  // needless, and a quiet board (nothing queued, not on the Agents tab) is looked at less often.
+  const quiet = () => tab() !== "agents" && snapQueue().jobs.length === 0
   const clock = setInterval(() => {
-    if (Date.now() - lastLoad >= 3000) load()
+    if (Date.now() - lastLoad >= (quiet() ? 14_000 : 3000)) load()
   }, 5000)
   const ticker = setInterval(() => {
     if (!hidden()) setNow(Date.now())
@@ -800,14 +821,9 @@ export function Board(props: { host: BoardHost }) {
   })
   const [roadmapWidth, setRoadmapWidth] = createSignal(0)
   const [prsWidth, setPrsWidth] = createSignal(0)
-  const badge = (id: Tab) =>
-    id === "prs"
-      ? snapEntries().length
-      : id === "questions"
-        ? pending().length
-        : id === "agents"
-          ? snapAgents().filter(isActive).length
-          : snapTasks().filter((t) => !t.archived).length
+  // The numbers on the tabs. The server counts them when it sends only part of the board; otherwise they are counted here.
+  const counts = createMemo(() => snapshot().counts ?? countsOf({ entries: snapEntries(), questions: snapQuestions(), tasks: snapTasks(), agents: snapAgents() }))
+  const badge = (id: Tab) => (id === "prs" ? counts().prs : id === "questions" ? counts().questions : id === "agents" ? counts().agents : counts().roadmap)
 
   // The same tabs at every width, with the same padding: [  1 PRs (3)  ]. On a narrow screen they flow onto a second row as
   // whole tabs, so none is ever torn apart; the key hint, which would wrap, is left out.

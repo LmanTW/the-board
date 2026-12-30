@@ -1,4 +1,5 @@
 import { Rpc } from "@opencode/plugin/rpc"
+import { PARTS } from "./sync.js"
 import { STATE_IDS } from "./states.js"
 import { TASK_STATUS_IDS } from "./tasks.js"
 
@@ -241,10 +242,109 @@ const snapshot = {
   additionalProperties: false,
 } as const
 
+// What the web board loads with `sync`: the same pieces as the snapshot, a job and a finished command cut down to what the
+// board draws, and the load figures and the tab counts as pieces of their own.
+const jobRow = {
+  type: "object",
+  properties: {
+    id: { type: "string" },
+    description: { type: "string" },
+    weight: { enum: ["light", "heavy", "watch"] },
+    sessionID: { type: "string" },
+    state: { enum: ["queued", "running"] },
+    queuedAt: { type: "number" },
+    startedAt: { type: ["number", "null"] },
+    restored: { type: "boolean" },
+    paused: { type: "boolean" },
+    agent: { type: ["string", "null"] },
+  },
+  required: ["id", "description", "weight", "sessionID", "state", "queuedAt", "startedAt", "restored", "paused"],
+  additionalProperties: false,
+} as const
+
+const recentRow = {
+  type: "object",
+  properties: {
+    id: { type: "string" },
+    description: { type: "string" },
+    weight: { enum: ["light", "heavy", "watch"] },
+    exitCode: { type: ["number", "null"] },
+    timedOut: { type: "boolean" },
+    cancelled: { type: "boolean" },
+    finishedAt: { type: "number" },
+    peakMb: { type: "number" },
+    overBudget: { type: "boolean" },
+    sessionID: { type: "string" },
+    agent: { type: ["string", "null"] },
+  },
+  required: ["id", "description", "weight", "exitCode", "timedOut", "cancelled", "finishedAt", "peakMb", "overBudget"],
+  additionalProperties: false,
+} as const
+
+const usage = {
+  type: "object",
+  properties: {
+    capacity: { type: "number" },
+    used: { type: "number" },
+    freeMemoryMb: { type: "number" },
+    memPercent: { type: "number" },
+    cpuPercent: { type: "number" },
+  },
+  required: ["capacity", "used", "freeMemoryMb", "memPercent", "cpuPercent"],
+  additionalProperties: false,
+} as const
+
+const counts = {
+  type: "object",
+  properties: { prs: { type: "number" }, questions: { type: "number" }, roadmap: { type: "number" }, agents: { type: "number" } },
+  required: ["prs", "questions", "roadmap", "agents"],
+  additionalProperties: false,
+} as const
+
+const piece = (data: object) =>
+  ({ type: "object", properties: { hash: { type: "string" }, data }, required: ["hash", "data"], additionalProperties: false }) as const
+
+const syncInput = {
+  type: "object",
+  properties: {
+    /** The version (hash) the caller holds of each piece, by name. */
+    have: { type: "object", properties: Object.fromEntries(PARTS.map((name) => [name, { type: "string" }])), additionalProperties: false },
+    /** The pieces the caller wants. */
+    want: { type: "array", items: { enum: [...PARTS] } },
+  },
+  required: ["have", "want"],
+  additionalProperties: false,
+} as const
+
+const syncOutput = {
+  type: "object",
+  properties: {
+    changed: {
+      type: "object",
+      properties: {
+        states: piece({ type: "array", items: state }),
+        entries: piece({ type: "array", items: entry }),
+        tasks: piece({ type: "array", items: task }),
+        questions: piece({ type: "array", items: question }),
+        agents: piece({ type: "array", items: agent }),
+        jobs: piece({ type: "array", items: jobRow }),
+        recent: piece({ type: "array", items: recentRow }),
+        usage: piece(usage),
+        counts: piece(counts),
+      },
+      additionalProperties: false,
+    },
+  },
+  required: ["changed"],
+  additionalProperties: false,
+} as const
+
 export const TheBoard = Rpc.define({
   id: "the-board",
   methods: {
     list: { input: none, output: snapshot },
+    // The board in pieces: only the wanted ones the caller does not already hold, by hash (see sync.ts).
+    sync: { input: syncInput, output: syncOutput },
     remove: {
       input: {
         type: "object",

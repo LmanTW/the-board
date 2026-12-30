@@ -1,4 +1,5 @@
-import type { Snapshot } from "../board.js"
+import { emptySnapshot, type Snapshot } from "../board.js"
+import { mergeParts, tabParts, type Part, type Parts } from "../sync.js"
 import type { BoardApi } from "../view/host.js"
 
 export interface ProjectInfo {
@@ -137,18 +138,23 @@ export function createHttpApi(
   }
 
   // The last snapshot of each project, newest use last. Shown at once when a project is opened or the page loads.
-  const memory = new Map<string, { at: number; snapshot: Snapshot }>()
+  // `hashes` are the versions of the parts that were loaded, which is what `sync` is told so it sends only what differs.
+  type Kept = { at: number; snapshot: Snapshot; hashes: Record<string, string> }
+  const memory = new Map<string, Kept>()
   const written = new Map<string, string>()
   const valid = (value: unknown): value is Snapshot => {
     const snapshot = value as Snapshot | undefined
     return !!snapshot && Array.isArray(snapshot.tasks) && Array.isArray(snapshot.entries) && Array.isArray(snapshot.questions) && Array.isArray(snapshot.agents) && !!snapshot.queue && Array.isArray(snapshot.queue.jobs)
   }
   try {
-    const stored = JSON.parse(options.storage?.getItem(STORE_KEY) ?? "{}") as Record<string, { at?: number; snapshot?: unknown }>
+    const stored = JSON.parse(options.storage?.getItem(STORE_KEY) ?? "{}") as Record<string, { at?: number; snapshot?: unknown; hashes?: unknown }>
     for (const [where, item] of Object.entries(stored)) {
-      if (typeof item?.at === "number" && now() - item.at < STORE_MAX_AGE_MS && valid(item.snapshot)) memory.set(where, { at: item.at, snapshot: item.snapshot })
+      if (typeof item?.at !== "number" || now() - item.at >= STORE_MAX_AGE_MS || !valid(item.snapshot)) continue
+      const hashes = item.hashes && typeof item.hashes === "object" ? (item.hashes as Record<string, string>) : {}
+      memory.set(where, { at: item.at, snapshot: item.snapshot, hashes })
     }
   } catch {}
+  let legacy = false
   let writeTimer: ReturnType<typeof setTimeout> | undefined
   const write = () => {
     writeTimer = undefined
@@ -168,9 +174,9 @@ export function createHttpApi(
     if (delay <= 0) return write()
     writeTimer ??= setTimeout(write, delay)
   }
-  const remember = (where: string, snapshot: Snapshot) => {
+  const remember = (where: string, snapshot: Snapshot, hashes: Record<string, string> = {}) => {
     memory.delete(where)
-    memory.set(where, { at: now(), snapshot })
+    memory.set(where, { at: now(), snapshot, hashes })
     while (memory.size > STORE_MAX_PROJECTS) memory.delete(memory.keys().next().value!)
     persist()
   }
@@ -255,9 +261,38 @@ export function createHttpApi(
       return projectCache.rows
     },
     cached: (where = directory) => memory.get(where)?.snapshot,
-    async list() {
+    async list(tab) {
       // The project the answer belongs to is the one this request was sent for, even if the page has moved on since.
       const where = directory
+      // A server that does not know `sync` yet (an older plugin) is asked for the whole board, as before.
+      if (!legacy) {
+        const want = tabParts(tab)
+        const held = memory.get(where)
+        const have: Record<string, string> = {}
+        for (const part of want) if (held?.hashes[part]) have[part] = held.hashes[part]!
+        let answer: { changed?: Partial<Record<Part, { hash: string; data: unknown }>> } | undefined
+        try {
+          answer = await call<typeof answer>("sync", { have, want })
+        } catch (error) {
+          if (!/method_not_found|Unknown RPC method/.test(error instanceof Error ? error.message : "")) throw error
+        }
+        if (answer && typeof answer.changed === "object" && answer.changed) {
+          // What the answer changes goes onto what is kept now, not what was kept when the request left: another answer may have come in between.
+          const current = memory.get(where)
+          const hashes = { ...(current?.hashes ?? {}) }
+          const parts: Record<string, unknown> = {}
+          for (const [name, piece] of Object.entries(answer.changed)) {
+            if (!piece) continue
+            parts[name] = piece.data
+            hashes[name] = piece.hash
+          }
+          const base = current?.snapshot ?? emptySnapshot
+          const snapshot = Object.keys(parts).length === 0 ? base : mergeParts(base, parts as Partial<Parts>)
+          remember(where, snapshot, hashes)
+          return snapshot
+        }
+        legacy = true
+      }
       const snapshot = await call<Snapshot>("list")
       remember(where, snapshot)
       return snapshot

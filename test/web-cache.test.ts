@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test"
 import { createRoot } from "solid-js"
 import { emptySnapshot, type Snapshot } from "../src/board.js"
 import { createHttpApi, EVENT_TYPES, nextRetryDelay } from "../src/web/api.js"
+import { diffParts } from "../src/sync-server.js"
+import { splitSnapshot } from "../src/sync.js"
 import { trackVisibility, type DocumentLike } from "../src/web/visibility.js"
 
 type Call = { url: string; method: string; headers: Record<string, string> }
@@ -18,7 +20,13 @@ const fake = (boards: Record<string, Snapshot>) => {
     const headers = (init.headers ?? {}) as Record<string, string>
     calls.push({ url, method: init.method ?? "GET", headers })
     if (url.endsWith("/api/project")) return Response.json([{ canonical: "/a", time: { active: 2 } }, { canonical: "/b", time: { active: 1 } }])
-    if (url.includes("/api/rpc/the-board/list")) return Response.json({ output: boards[headers["x-opencode-directory"]!] ?? emptySnapshot })
+    const board = boards[headers["x-opencode-directory"]!] ?? emptySnapshot
+    if (url.includes("/api/rpc/the-board/list")) return Response.json({ output: board })
+    // The real protocol: what the caller wants and does not already hold, by hash.
+    if (url.includes("/api/rpc/the-board/sync")) {
+      const { have, want } = JSON.parse(String(init.body)).input
+      return Response.json({ output: diffParts(splitSnapshot(board), have, want) })
+    }
     return new Response("no", { status: 404 })
   }) as unknown as typeof fetch
   return { calls, fetcher, count: (part: string) => calls.filter((call) => call.url.includes(part)).length }
@@ -65,7 +73,8 @@ describe("a snapshot kept for each project", () => {
       const directory = (init.headers as Record<string, string>)["x-opencode-directory"]!
       calls.push(directory)
       await gate
-      return Response.json({ output: board(directory) })
+      const { have, want } = JSON.parse(String(init.body)).input
+      return Response.json({ output: diffParts(splitSnapshot(board(directory)), have, want) })
     }) as unknown as typeof fetch
     const api = createHttpApi({ baseUrl: "http://server:1", password: "p", directory: "/a", fetch: fetcher, persistMs: 0 })
     const slow = api.list()
