@@ -144,14 +144,37 @@ export function userSid() {
 }
 
 /**
+ * The names in an `icacls` listing. The first line starts with the file's path and the rest are indented; a name can hold spaces
+ * ("NT AUTHORITY\\SYSTEM"), so a line is cut at its last ":(" and not at its words. A name that does not resolve is printed as its SID.
+ */
+export function aclPrincipals(listing: string, file: string) {
+  const names: string[] = []
+  for (const raw of listing.split(/\r?\n/)) {
+    const at = raw.indexOf(file)
+    const line = (at >= 0 ? raw.slice(at + file.length) : raw).trim()
+    const entry = line.match(/^(.+):((?:\([^()]*\))+)$/)
+    if (entry) names.push(entry[1]!)
+  }
+  return names
+}
+
+/**
  * Leaves a file to the current user alone, which a file mode does not do on Windows. Throws when it cannot: the caller is about to
  * put a token in the file, and a file that others can read must not get one.
+ *
+ * Removing what the folder passes down is not enough. A file made by an elevated process also gets explicit entries of its own
+ * (Administrators, SYSTEM, the user), which "/inheritance:r" leaves. So every entry that is left is taken off, and the owner is granted
+ * the file last: a failure in between leaves a file nobody but its owner can open, not one anybody can.
  */
 export function ownerOnly(file: string) {
+  const path = resolve(file)
+  const icacls = (args: string[]) => execFileSync(system32("icacls.exe"), [path, ...args], { windowsHide: true, timeout: 10_000, stdio: ["ignore", "pipe", "ignore"] }).toString()
   const sid = userSid()
   const user = sid ? `*${sid}` : [process.env.USERDOMAIN, userInfo().username].filter(Boolean).join("\\")
   try {
-    execFileSync(system32("icacls.exe"), [resolve(file), "/inheritance:r", "/grant:r", `${user}:F`], { stdio: "ignore", windowsHide: true, timeout: 10_000 })
+    icacls(["/inheritance:r"])
+    for (const name of aclPrincipals(icacls([]), path)) icacls(["/remove", /^S-1-/.test(name) ? `*${name}` : name])
+    icacls(["/grant:r", `${user}:F`])
   } catch (error) {
     throw new Error(`Could not limit ${file} to its owner: ${error instanceof Error ? error.message : String(error)}`)
   }

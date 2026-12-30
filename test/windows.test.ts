@@ -4,13 +4,28 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { replaceFile } from "../src/proc.ts"
 import { CommandQueue } from "../src/queue.ts"
-import { gitBash, processStart, WINDOWS, windowsBootId } from "../src/windows.ts"
+import { aclPrincipals, gitBash, processStart, WINDOWS, windowsBootId } from "../src/windows.ts"
 
 const input = (command: string, extra = {}) => ({ command, wrapped: command, description: "Windows test", weight: "light" as const, cwd: tmpdir(), sessionID: "ses_x", projectID: "p", ...extra })
 const until = async (done: () => boolean, ms = 30_000) => {
   for (const start = Date.now(); !done() && Date.now() - start < ms; ) await new Promise((r) => setTimeout(r, 50))
   expect(done()).toBe(true)
 }
+
+test("the names in an icacls listing, with or without spaces, and a SID that does not resolve", () => {
+  const file = "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\board accounts-x\\accounts.json"
+  const listing = [
+    `${file} NT AUTHORITY\\SYSTEM:(F)`,
+    `${" ".repeat(file.length + 1)}BUILTIN\\Administrators:(F)`,
+    `${" ".repeat(file.length + 1)}S-1-5-21-1-2-3-1001:(I)(F)`,
+    `${" ".repeat(file.length + 1)}DESKTOP\\alma:(R,W)`,
+    "",
+    "Successfully processed 1 files; Failed processing 0 files",
+    "",
+  ].join("\r\n")
+  expect(aclPrincipals(listing, file)).toEqual(["NT AUTHORITY\\SYSTEM", "BUILTIN\\Administrators", "S-1-5-21-1-2-3-1001", "DESKTOP\\alma"])
+  expect(aclPrincipals("Successfully processed 1 files; Failed processing 0 files\n", file)).toEqual([])
+})
 
 test("a finished temporary file takes the place of the file, on every system", async () => {
   const dir = mkdtempSync(join(tmpdir(), "board replace-"))

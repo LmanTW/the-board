@@ -144,7 +144,7 @@ describe("the file", () => {
       const listing = Bun.spawnSync(["icacls", file], { windowsHide: true }).stdout.toString()
       const rights = listing.match(/\S+:(\(\w+\))+/g) ?? []
       // Says which entries are there when it is not the owner alone: a count shows nothing of who else can read the file.
-      if (rights.length !== 1) throw new Error(`Expected the owner alone in the access list of ${file}, got ${rights.length} entries:\n${listing}`)
+      if (rights.length !== 1) throw new Error(`Expected the owner alone in the access list of ${file}, got ${rights.length} entries: ${JSON.stringify(listing)}`)
       const me = Bun.spawnSync(["whoami"], { windowsHide: true }).stdout.toString().trim().toLowerCase()
       expect(rights[0]!.toLowerCase()).toBe(`${me}:(f)`)
     } else expect(statSync(file).mode & 0o777).toBe(0o600)
