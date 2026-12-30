@@ -27,6 +27,7 @@ anything it imports. The TUI part (`src/tui.tsx`, `src/tui-host.tsx` and the sha
 | `src/index.ts`          | Server part: hooks, wake-ups, watchers, agent names.                                  |
 | `src/tools/`            | The tools agents call (`task_*`, `pr_*`, `board_ask`, `run_queued`, ...).             |
 | `src/queue.ts`          | The command queue: scheduling, memory limits, persistence, wake delivery.             |
+| `src/windows.ts`        | What the queue needs from Windows: Git Bash, job objects, process times.              |
 | `src/github.ts`         | GitHub through its API, and the PR state rules.                                     |
 | `src/gitlab.ts`         | GitLab: the same operations for merge requests.                                     |
 | `src/forge/http.ts`     | The one HTTP client for every host: token header, redirects kept on the host, errors.|

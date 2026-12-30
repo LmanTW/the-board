@@ -110,6 +110,16 @@ starts a daemon outside its own process tree, such as a Nix daemon or a containe
 
 A timeout sends `SIGTERM` and then, 5 seconds later, `SIGKILL` to the job's whole process group.
 
+### On Windows
+
+Commands run in Git Bash, found from the `git` on the `PATH` or in Git's usual folders. Set the environment variable
+`THE_BOARD_BASH` to a `bash.exe` to use another one. Each job runs in a job object, which holds everything the job starts:
+
+- It has a below-normal priority and the limit of `hardLimit`. Windows refuses memory past that limit, so the program ends
+  with an error of its own, and the job is reported as over budget.
+- `totalBudgetPercent` caps each job's limit and what the queue starts at once. There is no kernel limit for all jobs together.
+- A cancel, a timeout or a job over its budget ends all of its processes at once.
+
 ## Nix
 
 If you keep a Nix environment per project, queued commands run inside it.

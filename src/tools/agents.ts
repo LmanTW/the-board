@@ -1,3 +1,4 @@
+import { isAbsolute } from "node:path"
 import { findAgent, formatDispatch, inheritModel, formatMessage, MAX_MESSAGE_CHARS, MessageLimiter } from "../agent-messages.js"
 import { agentName, text, type Editor, type Services } from "./context.js"
 
@@ -85,7 +86,7 @@ export function registerDispatchTool(editor: Editor, services: Services) {
       if (!from) throw new Error("A subagent cannot start agents. Return what it found to the agent that started it.")
       const session = await sessionInfo(context.sessionID)
       const directory = args.directory?.trim() || session?.directory || ctx.location.directory
-      if (!directory.startsWith("/")) throw new Error(`The directory must be absolute, got "${directory}".`)
+      if (!isAbsolute(directory)) throw new Error(`The directory must be absolute, got "${directory}".`)
       const wait = limiter.take(context.sessionID, "dispatch")
       if (wait > 0) throw new Error(`You have started several agents already. Wait for them to report; you can start another in ${wait}s.`)
       // The new agent works on the model the dispatcher works on, variant included.

@@ -2,13 +2,14 @@ import { spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { createJail, readJail, removeJail, sweepJails } from "./cgroup.js"
 import { fence, formatWake } from "./format.js"
 import { minReserveMb, pickNext } from "./schedule.js"
 import { adviseWeight, commandKey, learnFrom, type Advice, type Learned } from "./advice.js"
-import { bootId, freeMemoryMb, isAlive, lastCheck, readExit, readProc, readTail, sessionUsage, systemUsage, totalMemoryMb } from "./proc.js"
+import { bootId, freeMemoryMb, isAlive, lastCheck, readExit, readProc, readTail, replaceFile, sessionUsage, systemUsage, totalMemoryMb } from "./proc.js"
+import { closeJob, hitLimit, jobUsage, startJob, suspendJob, terminateJob, WINDOWS } from "./windows.js"
 
 export { fence, formatWake, freeMemoryMb, systemUsage }
 
@@ -165,7 +166,7 @@ type Persisted = Omit<JobInfo, "budgetMb" | "paused"> & {
   pidStart: string | null
   logFile: string
   exitFile: string
-  /** The job's cgroup, when it has one (see `hardLimit`). */
+  /** The job's cgroup, when it has one (see `hardLimit`). On Windows the name of its job object. */
   jail?: string
   hardMb?: number
 }
@@ -204,7 +205,7 @@ const NIX_PATHS = [join(homedir(), ".nix-profile", "bin"), "/nix/var/nix/profile
 export const SOURCE_ID = (() => {
   try {
     const hash = createHash("sha1")
-    for (const name of ["queue.ts", "format.ts", "proc.ts"]) hash.update(readFileSync(fileURLToPath(new URL(name, import.meta.url))))
+    for (const name of ["queue.ts", "format.ts", "proc.ts", "windows.ts"]) hash.update(readFileSync(fileURLToPath(new URL(name, import.meta.url))))
     return hash.digest("hex")
   } catch {
     return `unknown-${Math.random()}`
@@ -223,7 +224,7 @@ function releaseAtExit(file: string, mine: string) {
   })
 }
 
-/** The RAM assumed where the machine's own figure cannot be read (no /proc/meminfo). */
+/** The RAM assumed where the machine's own figure cannot be read either from /proc/meminfo or from the system. */
 export const UNKNOWN_RAM_MB = 16384
 
 /** What a weight may use and needs free, in MB: an absolute option wins, else its percentage of the machine's RAM. */
@@ -238,6 +239,8 @@ export function memoryLimit(
   const percent = kind === "minFree" ? options.minFreePercent[weight] : options.budgetPercent[weight]
   return Math.round((totalMb * percent) / 100)
 }
+
+const scriptFile = (job: { logFile: string }) => job.logFile.replace(/\.log$/, ".sh")
 
 export function quote(value: string) {
   return `'${value.replaceAll("'", `'\\''`)}'`
@@ -453,7 +456,7 @@ export class CommandQueue {
       tmp,
       JSON.stringify({ boot: bootId(), counter: this.counter, jobs: this.jobs, recent: this.recent, learned: [...this.learned], undelivered: this.undelivered.filter((u) => !u.transient) }),
     )
-    renameSync(tmp, this.stateFile)
+    replaceFile(tmp, this.stateFile)
   }
 
   dispose() {
@@ -634,6 +637,7 @@ export class CommandQueue {
 
   private signalGroup(job: Persisted, signal: NodeJS.Signals) {
     if (job.pid === null || !isAlive(job)) return false
+    if (WINDOWS) return suspendJob(job.jail, signal === "SIGSTOP")
     try {
       process.kill(-job.pid, signal)
       return true
@@ -672,6 +676,7 @@ export class CommandQueue {
       this.signalGroup(job, "SIGCONT")
       job.paused = false
     }
+    if (WINDOWS) return void terminateJob(job.jail)
     if (isAlive(job)) {
       try {
         process.kill(-pid, "SIGTERM")
@@ -737,6 +742,7 @@ export class CommandQueue {
     const budget = this.budget(job.weight)
     // Never above what all jobs together may hold: a heavy budget of 75% times 1.25 would be past the whole machine.
     job.hardMb = Math.round(Math.min(budget * Math.max(1, this.options.hardLimitFactor), this.totalBudgetMb() ?? Infinity))
+    if (WINDOWS) return this.startOnWindows(job)
     job.jail = this.options.hardLimit ? createJail(job.id, { limitMb: job.hardMb }, this.totalBudgetMb()) : undefined
     if (this.options.hardLimit && !job.jail) this.note("nojail", `no memory jail for ${job.id}: cgroups cannot be written here, so only the poll limits its memory`, 60 * 60_000)
     const child = spawn(
@@ -760,25 +766,49 @@ export class CommandQueue {
       writeFileSync(job.exitFile, "127\n")
     })
     child.unref()
+    const pid = child.pid ?? null
+    this.started(job, pid, pid === null ? null : (readProc(pid)?.start ?? null))
+  }
+
+  // Git Bash runs the command. It comes from a file, because a command line changes quotes and has a length limit.
+  private startOnWindows(job: Persisted) {
+    const path = (file: string) => quote(file.replaceAll("\\", "/"))
+    const script = scriptFile(job)
+    job.jail = `Local\\the-board-${process.pid}-${job.id}-${Date.now()}`
+    let child: { pid: number | null; start: string | null } = { pid: null, start: null }
+    try {
+      writeFileSync(script, `export CI=1 TERM=dumb\nbash -c ${quote(job.wrapped)} >>${path(job.logFile)} 2>&1 </dev/null\necho $? >${path(job.exitFile)}\n`)
+      child = startJob({ name: job.jail, script, cwd: job.cwd, limitMb: this.options.hardLimit ? job.hardMb : undefined })
+    } catch (error) {
+      appendFileSync(job.logFile, `could not start: ${error instanceof Error ? error.message : String(error)}\n`)
+      writeFileSync(job.exitFile, "127\n")
+    }
+    this.started(job, child.pid, child.start)
+  }
+
+  private started(job: Persisted, pid: number | null, pidStart: string | null) {
     job.state = "running"
     job.startedAt = Date.now()
     job.activeSince = job.startedAt
     job.paused = false
     job.attempts += 1
-    job.pid = child.pid ?? null
-    job.pidStart = job.pid === null ? null : (readProc(job.pid)?.start ?? null)
+    job.pid = pid
+    job.pidStart = pidStart
     this.save()
     this.emit()
   }
 
   private complete(job: Persisted, exitCode: number | null, lost = false) {
     this.jobs = this.jobs.filter((j) => j !== job)
-    const jail = readJail(job.jail)
+    const jail = WINDOWS ? { kills: hitLimit(job.jail, exitCode) ? 1 : 0 } : readJail(job.jail)
     // The kernel killed it at the hard limit, between two polls: the same outcome as the poll killing it over budget.
     const reason = this.killed.get(job.id) ?? (jail.kills > 0 ? ("budget" as const) : undefined)
     const hardKilled = jail.kills > 0 && this.killed.get(job.id) === undefined
     this.killed.delete(job.id)
-    removeJail(job.jail)
+    if (WINDOWS) {
+      closeJob(job.jail)
+      rmSync(scriptFile(job), { force: true })
+    } else removeJail(job.jail)
     const now = Date.now()
     const startedAt = job.startedAt ?? now
     const result: JobResult = {
@@ -969,7 +999,7 @@ export class CommandQueue {
         continue
       }
       if (!isAlive(job)) {
-        if (this.killed.has(job.id) || readJail(job.jail).kills > 0) this.complete(job, null)
+        if (this.killed.has(job.id) || (WINDOWS ? hitLimit(job.jail, null) : readJail(job.jail).kills > 0)) this.complete(job, null)
         else if (job.attempts < MAX_ATTEMPTS) {
           job.state = "queued"
           job.startedAt = null
@@ -986,7 +1016,7 @@ export class CommandQueue {
         changed = true
         continue
       }
-      const usage = sessionUsage(job.pid as number)
+      const usage = WINDOWS ? jobUsage(job.jail) : sessionUsage(job.pid as number)
       if (usage.mb > job.peakMb) {
         job.peakMb = usage.mb
         changed = true
@@ -1033,7 +1063,7 @@ export const DEFAULT_ENV_DIR = join(homedir(), "environments")
 
 // Commands of a project run in `<dir>/<project folder name>.nix` when that file exists (see the `nixEnvDir` option).
 export function projectEnvFile(canonicalDir: string, dir = DEFAULT_ENV_DIR) {
-  const name = canonicalDir.split("/").filter(Boolean).pop() ?? ""
+  const name = basename(canonicalDir)
   const file = join(dir, `${name}.nix`)
   return existsSync(file) ? file : undefined
 }

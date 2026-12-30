@@ -1,7 +1,9 @@
 import { execFile } from "node:child_process"
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
+import { replaceFile } from "../proc.js"
+import { ownerOnly, WINDOWS } from "../windows.js"
 import type { Kind } from "./http.js"
 
 /**
@@ -57,7 +59,7 @@ export type CliToken = (host: string, kind: Kind) => Promise<string | undefined>
 
 const run = (file: string, args: string[]) =>
   new Promise<string | undefined>((resolve) =>
-    execFile(file, args, { timeout: 10_000, maxBuffer: 64 * 1024, env: { ...process.env, NO_COLOR: "1", GH_PROMPT_DISABLED: "1", NO_PROMPT: "1" } }, (error, stdout) =>
+    execFile(file, args, { timeout: 10_000, windowsHide: true, maxBuffer: 64 * 1024, env: { ...process.env, NO_COLOR: "1", GH_PROMPT_DISABLED: "1", NO_PROMPT: "1" } }, (error, stdout) =>
       resolve(error ? undefined : stdout.toString().trim() || undefined),
     ),
   )
@@ -115,9 +117,13 @@ export class AccountStore {
     mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 })
     const tmp = `${this.file}.tmp`
     // The mode is set when the file is created, so the token is never readable by others, not even for a moment.
+    if (WINDOWS) {
+      writeFileSync(tmp, "")
+      ownerOnly(tmp)
+    }
     writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 })
     chmodSync(tmp, 0o600)
-    renameSync(tmp, this.file)
+    replaceFile(tmp, this.file)
   }
 
   private fromEnv(host: string, kind: Kind): { id: string; token: string } | undefined {

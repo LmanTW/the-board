@@ -37,7 +37,7 @@ describe("memoryLimit", () => {
   })
 })
 
-test("the machine's RAM is read from /proc/meminfo", () => {
+test("the machine's RAM is read", () => {
   const total = totalMemoryMb()
   expect(total === undefined || total > 0).toBe(true)
   if (total !== undefined) expect(memoryLimit(DEFAULTS, "budget", "heavy")).toBe(Math.round((total * 3) / 4))

@@ -133,7 +133,7 @@ export function forgeOf(host: string | undefined, gitlabHosts: string[] = []): K
 export const gitOrigin = (cwd: string) => git(cwd, ["remote", "get-url", "origin"])
 
 const git = (cwd: string, args: string[]) =>
-  new Promise<string | undefined>((resolve) => execFile("git", args, { cwd, timeout: 10_000 }, (error, stdout) => resolve(error ? undefined : stdout.toString().trim() || undefined)))
+  new Promise<string | undefined>((resolve) => execFile("git", args, { cwd, timeout: 10_000, windowsHide: true }, (error, stdout) => resolve(error ? undefined : stdout.toString().trim() || undefined)))
 
 /** Every remote of a folder with its url. */
 async function remotesOf(cwd: string): Promise<Record<string, string>> {
