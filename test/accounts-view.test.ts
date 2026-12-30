@@ -33,6 +33,14 @@ describe("the account row", () => {
   })
 })
 
+describe("the account row when the host is already known", () => {
+  test("the switch popup is for one host, so the row leaves the host out", () => {
+    expect(describeAccount(account({ default: true }), true)).toBe("default")
+    expect(describeAccount(account({ pinned: true }), true)).toBe("pinned")
+    expect(describeAccount(account(), true)).toBe("")
+  })
+})
+
 describe("the help for making a token", () => {
   test("GitHub asks for pull request access and says where to make it, on the host asked about", () => {
     const help = tokenHelp("github", "code.corp.com")

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { AccountStore } from "../src/forge/accounts.ts"
-import { accountsForProjects, cachedOrigins } from "../src/forge/project-accounts.ts"
+import { accountOfProject, accountsForProjects, cachedOrigins } from "../src/forge/project-accounts.ts"
 import { bindMatches } from "../src/view/keys.ts"
 import { projectAccountLabel } from "../src/view/project-accounts.ts"
 import { matchesQuery } from "../src/view/search.ts"
@@ -121,5 +121,42 @@ describe("which account each project signs in with", () => {
     clock = 61_000
     await read("/x")
     expect(reads).toBe(3)
+  })
+})
+
+describe("the account of the open project, with the ones it could switch to", () => {
+  const make = () => {
+    const accounts = new AccountStore({ file: `/tmp/opencode/project-account-${Math.random().toString(36).slice(2)}.json`, env: {}, cli: false })
+    const personal = accounts.add({ kind: "github", host: "github.com", login: "alma", token: "t1" })
+    const work = accounts.add({ kind: "github", host: "github.com", login: "alma-work", token: "t2" })
+    accounts.add({ kind: "gitlab", host: "gitlab.com", login: "alma-lab", token: "t3" })
+    return { accounts, personal, work }
+  }
+  const ask = (accounts: AccountStore, remote: string | undefined) => accountOfProject({ accounts, projectID: "p1", directory: "/work/app", originOf: async () => remote })
+
+  test("it names the account in use and lists only the accounts on the project's own host", async () => {
+    const { accounts } = make()
+    const result = await ask(accounts, "git@github.com:acme/app.git")
+    expect(result).toMatchObject({ host: "github.com", kind: "github", login: "alma", state: "account" })
+    expect(result.choices.map((c) => c.login)).toEqual(["alma", "alma-work"])
+    expect(result.choices.every((c) => c.host === "github.com")).toBe(true)
+  })
+  test("switching the account is a pin: the project then uses it, and the choices say which one is pinned", async () => {
+    const { accounts, work } = make()
+    accounts.pin("p1", work)
+    const result = await ask(accounts, "git@github.com:acme/app.git")
+    expect(result.login).toBe("alma-work")
+    expect(result.choices.find((c) => c.pinned)!.login).toBe("alma-work")
+    accounts.pin("p1", null, "github.com")
+    expect((await ask(accounts, "git@github.com:acme/app.git")).login).toBe("alma")
+  })
+  test("a host with no account has no login and no choices, and a folder with no remote is nothing to sign in to", async () => {
+    const { accounts } = make()
+    expect(await ask(accounts, "ssh://git@code.corp.com/g/p.git")).toMatchObject({ host: "code.corp.com", state: "none", login: null, choices: [] })
+    expect(await ask(accounts, undefined)).toMatchObject({ host: null, state: "no-remote", choices: [] })
+  })
+  test("nothing in it is a token", async () => {
+    const { accounts } = make()
+    expect(JSON.stringify(await ask(accounts, "git@github.com:acme/app.git"))).not.toMatch(/t1|t2|t3/)
   })
 })

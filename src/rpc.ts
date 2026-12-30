@@ -215,6 +215,39 @@ const agent = {
   additionalProperties: false,
 } as const
 
+// The accounts the board signs in to git hosts with. A token goes in with `addAccount` and never comes back out: nothing here, and
+// nothing in the snapshot, carries one.
+const account = {
+  type: "object",
+  properties: {
+    id: { type: "string" },
+    kind: { enum: ["github", "gitlab"] },
+    host: { type: "string" },
+    login: { type: "string" },
+    addedAt: { type: "number" },
+    default: { type: "boolean" },
+    pinned: { type: "boolean" },
+    source: { enum: ["saved", "env"] },
+    refused: { type: "boolean" },
+  },
+  required: ["id", "kind", "host", "login", "addedAt", "default", "pinned", "source", "refused"],
+  additionalProperties: false,
+} as const
+
+// The git account of the project and the others on its host (see view/project-accounts.ts).
+const projectAccount = {
+  type: "object",
+  properties: {
+    host: { type: ["string", "null"] },
+    kind: { enum: ["github", "gitlab", null] },
+    login: { type: ["string", "null"] },
+    state: { enum: ["account", "none", "no-remote"] },
+    choices: { type: "array", items: account },
+  },
+  required: ["host", "kind", "login", "state", "choices"],
+  additionalProperties: false,
+} as const
+
 const snapshot = {
   type: "object",
   properties: {
@@ -223,6 +256,7 @@ const snapshot = {
     tasks: { type: "array", items: task },
     questions: { type: "array", items: question },
     agents: { type: "array", items: agent },
+    account: projectAccount,
     queue: {
       type: "object",
       properties: {
@@ -331,30 +365,12 @@ const syncOutput = {
         recent: piece({ type: "array", items: recentRow }),
         usage: piece(usage),
         counts: piece(counts),
+        account: piece(projectAccount),
       },
       additionalProperties: false,
     },
   },
   required: ["changed"],
-  additionalProperties: false,
-} as const
-
-// The accounts the board signs in to git hosts with. A token goes in with `addAccount` and never comes back out: nothing here, and
-// nothing in the snapshot, carries one.
-const account = {
-  type: "object",
-  properties: {
-    id: { type: "string" },
-    kind: { enum: ["github", "gitlab"] },
-    host: { type: "string" },
-    login: { type: "string" },
-    addedAt: { type: "number" },
-    default: { type: "boolean" },
-    pinned: { type: "boolean" },
-    source: { enum: ["saved", "env"] },
-    refused: { type: "boolean" },
-  },
-  required: ["id", "kind", "host", "login", "addedAt", "default", "pinned", "source", "refused"],
   additionalProperties: false,
 } as const
 

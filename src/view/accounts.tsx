@@ -2,6 +2,7 @@
 import { createSignal, For } from "solid-js"
 import type { PublicAccount } from "../forge/accounts.js"
 import type { BoardHost, SelectOption } from "./host.js"
+import type { ProjectAccount } from "./project-accounts.js"
 
 type Kind = "github" | "gitlab"
 
@@ -22,8 +23,8 @@ export function tokenHelp(kind: Kind, host: string): { url: string; lines: strin
 }
 
 /** The row for an account in the list. Short: it has to fit a phone. The ● in front of the row says which account this project uses. */
-export function describeAccount(account: PublicAccount) {
-  return [account.host, account.default ? "default" : "", account.pinned ? "pinned" : "", account.source === "env" ? "env" : "", account.refused ? "refused" : ""].filter(Boolean).join(" · ")
+export function describeAccount(account: PublicAccount, hostKnown = false) {
+  return [hostKnown ? "" : account.host, account.default ? "default" : "", account.pinned ? "pinned" : "", account.source === "env" ? "env" : "", account.refused ? "refused" : ""].filter(Boolean).join(" · ")
 }
 
 /** Which account each host uses in this project: the one pinned here, else the host's default. */
@@ -292,5 +293,35 @@ export function createAccounts(input: { host: BoardHost; resetKeys: () => void }
     }
   }
 
-  return { open }
+  /**
+   * Switches the account this project signs in with on its host. The accounts on that host are listed with the one in use marked;
+   * picking one pins it to this project, "Host default" lets the project follow the host's default again, and the last row goes on
+   * to the full list (add, remove, replace a token).
+   */
+  const switchAccount = async (current: ProjectAccount) => {
+    if (current.state === "no-remote" || !current.host) {
+      toast("This folder has no git remote, so there is nothing to sign in to.", "info")
+      return
+    }
+    const used = usedHere(current.choices)
+    const pinned = current.choices.some((a) => a.pinned)
+    const picked = await host.dialogs.select<string>({
+      title: `Account · ${current.host}`,
+      options: [
+        ...current.choices.map((account): SelectOption<string> => ({ title: account.login || "env token", value: account.id, description: describeAccount(account, true), current: used.has(account.id) })),
+        ...(pinned ? [{ title: "Host default", value: "+default" } as SelectOption<string>] : []),
+        { title: "All accounts…", value: "+all" },
+      ],
+    })
+    if (!picked) return
+    try {
+      if (picked === "+all") return await open()
+      if (picked === "+default") await api.pinAccount({ id: "", host: current.host })
+      else await api.pinAccount({ id: picked })
+    } catch (error) {
+      toast(message(error), "error")
+    }
+  }
+
+  return { open, switchAccount }
 }

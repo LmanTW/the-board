@@ -31,7 +31,7 @@ describe("createHttpApi", () => {
     expect(call!.headers["x-opencode-directory"]).toBe("/work/app")
     expect(call!.headers.authorization).toBe(`Basic ${btoa("opencode:p@ss:word")}`)
     // nothing is held yet, so nothing is claimed; the PRs tab wants what every tab wants plus its own
-    expect(call!.body).toEqual({ input: { have: {}, want: ["states", "questions", "jobs", "recent", "usage", "counts", "entries", "tasks"] } })
+    expect(call!.body).toEqual({ input: { have: {}, want: ["states", "questions", "jobs", "recent", "usage", "counts", "account", "entries", "tasks"] } })
   })
 
   test("a server that has no sync is asked for the whole board, once, and then asked for it directly", async () => {

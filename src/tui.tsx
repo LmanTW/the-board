@@ -3,7 +3,6 @@ import { Plugin, usePlugin } from "@opencode/plugin/tui"
 import { createEffect, onCleanup, Show } from "solid-js"
 import { Board } from "./view/Board.js"
 import { createTuiHost, panelState } from "./tui-host.js"
-import { createAccounts } from "./view/accounts.js"
 
 /** The board as a panel of a session. The layout is the shared view (src/view/Board.tsx); this only hosts it in OpenCode's TUI. */
 function Panel(props: { sessionID: string }) {
@@ -46,26 +45,9 @@ export default Plugin.define({
       disposePanel?.()
       disposeFollow?.()
     }
-    // The accounts screen needs no panel: it is OpenCode's own dialogs, so it opens from the home screen and from any session.
-    // (Inside the panel the board also binds the "a" key to it.)
-    const openAccounts = () => {
-      const route = context.ui.router.current() as { type?: string; sessionID?: string }
-      const host = createTuiHost(context, () => (route.type === "session" && route.sessionID ? route.sessionID : ""))
-      void createAccounts({ host, resetKeys: () => {} })
-        .open()
-        .finally(() => host.dispose())
-    }
     context.keymap.layer(() => ({
       mode: "global",
       commands: [
-        {
-          id: "the-board.accounts",
-          title: "Git accounts",
-          group: "Board",
-          slash: { name: "accounts" },
-          palette: true,
-          run: openAccounts,
-        },
         {
           id: "the-board.open",
           title: "Open the board",

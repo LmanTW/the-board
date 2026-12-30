@@ -24,7 +24,7 @@ import { TaskStore, deletionScope, normalizeTaskId, roadmapReminder, staleTasks 
 import { installBoardRoute } from "./web/serve-hook.js"
 import { accountStoreSingleton } from "./forge/accounts.js"
 import { gitOrigin, verifyToken } from "./forge.js"
-import { accountsForProjects, cachedOrigins } from "./forge/project-accounts.js"
+import { accountOfProject, accountsForProjects, cachedOrigins } from "./forge/project-accounts.js"
 import { isAbsolute } from "node:path"
 import { existsSync } from "node:fs"
 
@@ -68,6 +68,9 @@ export default Plugin.define({
       return value
     }
 
+    // Each folder's git remote is read at most once a minute: the project switcher asks about every project each time it opens.
+    const originOf = cachedOrigins(gitOrigin)
+
     const board = async () => {
       const named = await names.all()
       const [allTasks, entries] = await Promise.all([tasks.list(), store.list()])
@@ -80,6 +83,7 @@ export default Plugin.define({
         tasks: allTasks.map((t) => ({ ...t, agent: t.archived ? null : (t.sessionID && named[t.sessionID]) || null })),
         questions: await questions.list(),
         agents: buildAgents({ names: named, tasks: allTasks, entries, times, running: runningJobs(queueSnapshot.jobs), now: Date.now() }),
+        account: await accountOfProject({ accounts, projectID, directory: ctx.location.directory, originOf, gitlabHosts: options.gitlabHosts }),
         queue: {
           ...queueSnapshot,
           jobs: queueSnapshot.jobs.map((j) => ({ ...j, agent: named[j.sessionID] || null })),
@@ -87,9 +91,6 @@ export default Plugin.define({
         },
       }
     }
-
-    // Each folder's git remote is read at most once a minute: the project switcher asks about every project each time it opens.
-    const originOf = cachedOrigins(gitOrigin)
 
     const registration = await ctx.rpc.register(TheBoard, {
       list: () => board(),

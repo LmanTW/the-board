@@ -1,5 +1,5 @@
 import { forgeOf, remoteHost } from "../forge.js"
-import type { ProjectAccountRow } from "../view/project-accounts.js"
+import { NO_ACCOUNT, type ProjectAccount, type ProjectAccountRow } from "../view/project-accounts.js"
 import type { AccountStore } from "./accounts.js"
 
 /**
@@ -25,6 +25,20 @@ export async function accountsForProjects(input: {
         : { directory: project.directory, host, kind, login: null, state: "none" }
     }),
   )
+}
+
+/** The account of one project, with the accounts on its host that it could use instead. */
+export async function accountOfProject(input: {
+  accounts: Pick<AccountStore, "resolve" | "list">
+  projectID: string
+  directory: string
+  originOf: (directory: string) => Promise<string | undefined>
+  gitlabHosts?: string[]
+}): Promise<ProjectAccount> {
+  const [row] = await accountsForProjects({ accounts: input.accounts, projects: [{ id: input.projectID, directory: input.directory }], originOf: input.originOf, gitlabHosts: input.gitlabHosts })
+  if (!row || !row.host || !row.kind) return NO_ACCOUNT
+  const choices = input.accounts.list(input.projectID).filter((a) => a.host === row.host && a.kind === row.kind)
+  return { host: row.host, kind: row.kind, login: row.login, state: row.state, choices }
 }
 
 /** Remembers each folder's remote for a minute: the switcher asks for every project each time it opens, and a remote rarely changes. */

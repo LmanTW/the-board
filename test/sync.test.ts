@@ -101,7 +101,7 @@ describe("diffParts", () => {
 
 describe("what each tab loads", () => {
   test("every tab gets the common pieces and the labels' counts", () => {
-    for (const tab of ["prs", "roadmap", "agents", "questions"]) for (const name of ["states", "questions", "jobs", "recent", "usage", "counts"]) expect([tab, tabParts(tab).includes(name as never)]).toEqual([tab, true])
+    for (const tab of ["prs", "roadmap", "agents", "questions"]) for (const name of ["states", "questions", "jobs", "recent", "usage", "counts", "account"]) expect([tab, tabParts(tab).includes(name as never)]).toEqual([tab, true])
   })
   test("the agents are loaded only where they are shown", () => {
     expect(tabParts("agents")).toContain("agents")

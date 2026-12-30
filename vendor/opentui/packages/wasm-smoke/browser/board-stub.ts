@@ -76,7 +76,12 @@ export function createStubApi() {
     { id: "gitlab:gitlab.example.org:alma", kind: "gitlab", host: "gitlab.example.org", login: "alma", addedAt: Date.now() - 2e8, default: true, pinned: false, source: "saved", refused: true },
   ]
   const api: BoardApi = {
-    list: async () => structuredClone(snapshot),
+    // The sample project is on github.com: its account is the one pinned here, else the host's default, as the server works it out.
+    list: async () => {
+      const onHost = accounts.filter((a) => a.host === "github.com")
+      const used = onHost.find((a) => a.pinned) ?? onHost.find((a) => a.default) ?? onHost[0]
+      return structuredClone({ ...snapshot, account: { host: "github.com", kind: "github" as const, login: used?.login ?? null, state: used ? ("account" as const) : ("none" as const), choices: structuredClone(onHost) } })
+    },
     remove: async (input) => void calls.push({ method: "remove", input }),
     answer: async (input) => {
       calls.push({ method: "answer", input })

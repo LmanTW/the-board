@@ -61,7 +61,7 @@ export interface WebHostOptions {
   touch?: boolean
   /** The page was not loaded over https from this machine, so a token typed into it crosses the network in the clear. */
   insecure?: boolean
-  /** Offer the accounts screen in the project dialog (and on the "a" key). The screen itself is the board view's "the-board.panel.accounts" command. */
+  /** Offer the accounts screen in the project dialog (and on the "a" key). The screen itself is the board view's "the-board.account" command. */
   accounts?: boolean
   /** Whether the page is on screen. Reactive. A hidden board does not poll or reload (see trackVisibility). */
   visible?: () => boolean
@@ -413,7 +413,7 @@ export function createWebHost(options: WebHostOptions) {
       // The accounts are one key away on the footer, as "connect provider" is under OpenCode's model list.
       footer: options.accounts ? [{ title: "Accounts", bind: "ctrl+a", value: ACCOUNTS }] : undefined,
     })
-    if (picked === ACCOUNTS) return runCommand("the-board.panel.accounts")
+    if (picked === ACCOUNTS) return runCommand("the-board.account")
     if (!picked || picked === current) return
     // The page points its API at the project first: setting the signal makes the board reload at once, and that request
     // has to ask for the new project, not the old one.

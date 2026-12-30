@@ -1,3 +1,4 @@
+import type { PublicAccount } from "../forge/accounts.js"
 import type { Kind } from "../forge/http.js"
 
 /**
@@ -14,6 +15,18 @@ export type ProjectAccountRow = {
   /** account: one is in use. none: the host has no account yet. no-remote: the folder has no git remote, so nothing to sign in to. */
   state: "account" | "none" | "no-remote"
 }
+
+/** The account of the project the board shows, with the accounts it could use instead. No tokens. */
+export type ProjectAccount = {
+  host: string | null
+  kind: Kind | null
+  login: string | null
+  state: ProjectAccountRow["state"]
+  /** The accounts on the project's host, the one in use marked by `pinned` or `default` (see usedHere). */
+  choices: PublicAccount[]
+}
+
+export const NO_ACCOUNT: ProjectAccount = { host: null, kind: null, login: null, state: "no-remote", choices: [] }
 
 const MAIN_HOST: Record<Kind, string> = { github: "github.com", gitlab: "gitlab.com" }
 

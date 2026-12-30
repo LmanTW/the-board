@@ -1,5 +1,6 @@
 import type { AgentInfo } from "./agents"
 import type { Counts, JobRow, RecentRow } from "./sync"
+import type { ProjectAccount } from "./view/project-accounts"
 import type { Question } from "./questions"
 import type { Entry } from "./store"
 import type { Task } from "./tasks"
@@ -19,6 +20,8 @@ export type Snapshot = {
     jobs: JobRow[]
     recent: RecentRow[]
   }
+  /** The git account this project signs in with, and the others on its host. Left out where it is not known (the TUI's whole-board list). */
+  account?: ProjectAccount
   /**
    * What the tab labels show, counted where the whole board is known. Left out by a source that sends the whole board (the
    * TUI), and then the view counts the lists itself. A web board that loads only the open tab's parts needs it.

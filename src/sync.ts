@@ -1,4 +1,5 @@
 import { isActive, type AgentInfo } from "./agents.js"
+import { NO_ACCOUNT, type ProjectAccount } from "./view/project-accounts.js"
 import type { Snapshot } from "./board.js"
 import type { JobInfo, Recent } from "./queue.js"
 
@@ -7,7 +8,7 @@ import type { JobInfo, Recent } from "./queue.js"
  * of each it already holds (a short hash), and gets back only the pieces that differ, and only the ones the tab on screen
  * reads. A reload that changes nothing costs a few hundred bytes instead of the whole board.
  */
-export const PARTS = ["states", "entries", "tasks", "questions", "agents", "jobs", "recent", "usage", "counts"] as const
+export const PARTS = ["states", "entries", "tasks", "questions", "agents", "jobs", "recent", "usage", "counts", "account"] as const
 export type Part = (typeof PARTS)[number]
 
 /** What the tab labels show. The server counts them, so a tab that is not on screen need not be loaded for its badge. */
@@ -34,6 +35,8 @@ export type Parts = {
   /** The load figures. They change on every reading, so they are a part of their own and the big parts stay still. */
   usage: Usage
   counts: Counts
+  /** The project's git account. Changes only when someone adds, removes or switches one. */
+  account: ProjectAccount
 }
 
 export const countsOf = (snapshot: Pick<Snapshot, "entries" | "questions" | "tasks" | "agents">): Counts => ({
@@ -96,6 +99,7 @@ export function splitSnapshot(snapshot: Snapshot): Parts {
     recent: snapshot.queue.recent.map(toRecentRow),
     usage: usageOf(snapshot.queue),
     counts: countsOf(snapshot),
+    account: snapshot.account ?? NO_ACCOUNT,
   }
 }
 
@@ -113,11 +117,12 @@ export function mergeParts(base: Snapshot, parts: Partial<Parts>): Snapshot {
       recent: parts.recent ?? base.queue.recent,
     },
     counts: parts.counts ?? base.counts,
+    account: parts.account ?? base.account,
   }
 }
 
 /** What every tab needs: the queue panel is under all of them, the labels show the counts, and questions are answered from anywhere. */
-const ALWAYS: Part[] = ["states", "questions", "jobs", "recent", "usage", "counts"]
+const ALWAYS: Part[] = ["states", "questions", "jobs", "recent", "usage", "counts", "account"]
 
 /**
  * What a tab reads besides that. Entries and tasks go together because their menus lead into each other (a PR to its task, a

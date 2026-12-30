@@ -4,6 +4,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from
 import { emptySnapshot, shareStructure, type Snapshot } from "../board.js"
 import { countsOf } from "../sync.js"
 import { createAccounts } from "./accounts.js"
+import { NO_ACCOUNT } from "./project-accounts.js"
 import { buildRoadmap } from "../roadmap.js"
 import { isActive, lastSeen } from "../agents.js"
 import { canArchive, deletionScope, TASK_STATUSES, type Task } from "../tasks.js"
@@ -620,7 +621,7 @@ export function Board(props: { host: BoardHost }) {
         else host.toast("No agent is waiting for you.")
       },
     },
-    { id: "the-board.panel.accounts", title: "Board: git accounts", bind: "a", hidden: true, run: () => void accountsScreen.open() },
+    { id: "the-board.account", title: "Board: git account of this project", bind: "a", palette: true, run: () => void accountsScreen.switchAccount(account()) },
     { id: "the-board.tab.prs", title: "Board: PRs", bind: "1", run: () => void setTab("prs") },
     { id: "the-board.tab.questions", title: "Board: Questions", bind: "2", run: () => void setTab("questions") },
     { id: "the-board.tab.next", title: "Board: next tab", bind: "tab", run: flip },
@@ -831,6 +832,14 @@ export function Board(props: { host: BoardHost }) {
 
   // The same tabs at every width, with the same padding: [  1 PRs (3)  ]. On a narrow screen they flow onto a second row as
   // whole tabs, so none is ever torn apart; the key hint, which would wrap, is left out.
+  // The account this project signs in to its git host with: shown on the tab row, and switched with "a" or by tapping it.
+  const account = () => snapshot().account ?? NO_ACCOUNT
+  const accountText = () => {
+    const current = account()
+    if (current.state === "no-remote") return ""
+    if (current.state === "none") return "no account"
+    return current.login || "env token"
+  }
   const Tabs = () => {
     return (
       <box flexDirection="row" flexWrap={narrow() ? "wrap" : "no-wrap"} gap={narrow() ? 0 : 1} border={["bottom"]} borderStyle="single" borderColor={theme.border} flexShrink={0}>
@@ -854,8 +863,19 @@ export function Board(props: { host: BoardHost }) {
         </For>
         <Show when={!narrow()}>
           <box flexGrow={1} />
-          <box flexDirection="row" paddingRight={1}>
+          <box flexDirection="row" gap={2} paddingRight={1}>
+            <Show when={accountText()}>
+              <box flexDirection="row" gap={1} onMouseUp={() => void accountsScreen.switchAccount(account())}>
+                <text fg={account().state === "none" ? color("warning") : theme.text.base} wrapMode="none">{accountText()}</text>
+                <text fg={color("muted")} wrapMode="none">a</text>
+              </box>
+            </Show>
             <text fg={color("muted")}>tab switch · esc close</text>
+          </box>
+        </Show>
+        <Show when={narrow() && accountText()}>
+          <box flexDirection="row" gap={1} marginRight={1} onMouseUp={() => void accountsScreen.switchAccount(account())}>
+            <text fg={account().state === "none" ? color("warning") : theme.text.base} wrapMode="none">{accountText()}</text>
           </box>
         </Show>
       </box>
