@@ -7,6 +7,12 @@ First public release.
 - The web board follows the browser's light or dark setting, live: the board's colors, the page behind it, the scrollbars and
   the sign-in form all switch when the setting does, without a reload. The light palette keeps every text color at 4.5:1 or
   more against its page.
+- Fixed: results of queued commands (failed, killed and successful alike) could stop reaching the agents of a project. A
+  project can have several plugin instances at once (its main folder and each worktree are separate locations of the one
+  project), but the queue kept one wake-up hook per project, the last to load. When OpenCode evicted that instance after an
+  hour idle, the project had no hook left, though its main instance was alive, and every result for it waited, logged as "no
+  waker". The queue now keeps a list of hooks per project, uses the newest, and removes only the one that goes away. A result
+  that waits for lack of any hook is still kept (for a day) and goes out when one returns.
 - Agents are pushed to use the measured weight. The queue remembers what each command taught (the same command line in the same
   folder of the same project, for a month, at most 300): the weight its last successful run advised, or "heavy" for a light
   command that was killed over its memory budget. When an agent queues that command again with another weight, the answer of

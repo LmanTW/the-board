@@ -257,7 +257,12 @@ export class CommandQueue {
   private undelivered: Undelivered[] = []
   /** What earlier runs of a command taught about its weight, by command (see advice.ts). Kept for a month, at most 300. */
   private learned = new Map<string, Learned>()
-  private wakers = new Map<string, Wake>()
+  /**
+   * The hooks that send a message to a session, by project. A project can have several plugin instances at once (its main
+   * folder and each worktree are separate locations of one project), so there is a list: the newest is used, and when an
+   * instance goes away only its own hook leaves, so the project keeps the others.
+   */
+  private wakers = new Map<string, Wake[]>()
   private killed = new Map<string, Reason>()
   /** Since when each waiting job has been first in line without room, for the scheduler's fairness limit. */
   private blockedSince = new Map<string, number>()
@@ -355,8 +360,13 @@ export class CommandQueue {
 
   /** Takes over what projects have registered with the queue this one replaces, so none of them loses it. */
   adopt(previous: CommandQueue | undefined) {
-    const old = previous as unknown as { wakers?: Map<string, Wake>; finishers?: Map<string, Finisher>; listeners?: Set<() => void> } | undefined
-    for (const [project, wake] of old?.wakers ?? []) if (!this.wakers.has(project)) this.wakers.set(project, wake)
+    const old = previous as unknown as { wakers?: Map<string, Wake | Wake[]>; finishers?: Map<string, Finisher>; listeners?: Set<() => void> } | undefined
+    // A queue of an older version held one hook per project; this one holds a list.
+    for (const [project, held] of old?.wakers ?? []) {
+      const list = this.wakers.get(project) ?? []
+      for (const wake of Array.isArray(held) ? held : [held]) if (!list.includes(wake)) list.unshift(wake)
+      this.wakers.set(project, list)
+    }
     for (const [project, finish] of old?.finishers ?? []) if (!this.finishers.has(project)) this.finishers.set(project, finish)
     for (const listener of old?.listeners ?? []) this.listeners.add(listener)
     this.flush()
@@ -461,12 +471,14 @@ export class CommandQueue {
   }
 
   attach(projectID: string, wake: Wake) {
-    this.wakers.set(projectID, wake)
+    this.wakers.set(projectID, [...(this.wakers.get(projectID) ?? []), wake])
     this.flush()
     this.ensureTimer()
     this.emit()
     return () => {
-      if (this.wakers.get(projectID) === wake) this.wakers.delete(projectID)
+      const rest = (this.wakers.get(projectID) ?? []).filter((other) => other !== wake)
+      if (rest.length > 0) this.wakers.set(projectID, rest)
+      else this.wakers.delete(projectID)
     }
   }
 
@@ -899,7 +911,7 @@ export class CommandQueue {
       groups.set(key, [...(groups.get(key) ?? []), item])
     }
     for (const [key, items] of groups) {
-      const wake = this.wakers.get(items[0].projectID)
+      const wake = this.wakers.get(items[0].projectID)?.at(-1)
       if (!wake) {
         const stale = items.filter((item) => Date.now() - (item.at ?? Date.now()) > STALE_MS)
         if (stale.length > 0) {
