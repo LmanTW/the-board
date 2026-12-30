@@ -24,8 +24,8 @@ describe("which account a project uses", () => {
 describe("the account row", () => {
   test("says the host first and only what is true, short enough for a phone", () => {
     expect(describeAccount(account())).toBe("github.com")
-    expect(describeAccount(account({ default: true, pinned: true }))).toBe("github.com · default · pinned here")
-    expect(describeAccount(account({ source: "env", refused: true }))).toBe("github.com · env · token refused")
+    expect(describeAccount(account({ default: true, pinned: true }))).toBe("github.com · default · pinned")
+    expect(describeAccount(account({ source: "env", refused: true }))).toBe("github.com · env · refused")
   })
   test("never carries a token, whatever the account has", () => {
     const sneaky = { ...account(), token: "ghp_secret" } as PublicAccount
@@ -37,12 +37,12 @@ describe("the help for making a token", () => {
   test("GitHub asks for pull request access and says where to make it, on the host asked about", () => {
     const help = tokenHelp("github", "code.corp.com")
     expect(help.url).toBe("https://code.corp.com/settings/personal-access-tokens/new")
-    expect(help.lines.join(" ")).toContain("Pull requests (read and write)")
+    expect(help.lines.join(" ")).toContain("Pull requests (read/write)")
   })
   test("GitLab asks for the api scope, because read_api cannot comment", () => {
     const help = tokenHelp("gitlab", "gitlab.example.org")
     expect(help.url).toContain("https://gitlab.example.org/-/user_settings/personal_access_tokens")
     expect(help.url).toContain("scopes=api")
-    expect(help.lines.join(" ")).toContain("read_api is not enough")
+    expect(help.lines.join(" ")).toContain("read_api cannot comment")
   })
 })

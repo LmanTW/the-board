@@ -620,7 +620,7 @@ export function Board(props: { host: BoardHost }) {
         else host.toast("No agent is waiting for you.")
       },
     },
-    { id: "the-board.accounts", title: "Board: git accounts", bind: "a", palette: true, run: () => void accountsScreen.open() },
+    { id: "the-board.panel.accounts", title: "Board: git accounts", bind: "a", hidden: true, run: () => void accountsScreen.open() },
     { id: "the-board.tab.prs", title: "Board: PRs", bind: "1", run: () => void setTab("prs") },
     { id: "the-board.tab.questions", title: "Board: Questions", bind: "2", run: () => void setTab("questions") },
     { id: "the-board.tab.next", title: "Board: next tab", bind: "tab", run: flip },

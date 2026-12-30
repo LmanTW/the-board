@@ -13,20 +13,17 @@ export function tokenHelp(kind: Kind, host: string): { url: string; lines: strin
   if (kind === "gitlab")
     return {
       url: `https://${host}/-/user_settings/personal_access_tokens?name=the-board&scopes=api`,
-      lines: ["Make a personal access token with the \"api\" scope: the board reads merge requests and writes comments, so read_api is not enough."],
+      lines: ["A token with the api scope (read_api cannot comment)."],
     }
   return {
     url: `https://${host}/settings/personal-access-tokens/new`,
-    lines: [
-      "Make a fine-grained token for the repositories the agents work in, with: Pull requests (read and write), Contents (read), Commit statuses (read), Checks (read) and Metadata (read).",
-      "A classic token with the \"repo\" scope works too, and gives more than it needs.",
-    ],
+    lines: ["A fine-grained token with Pull requests (read/write), and Contents, Commit statuses, Checks, Metadata (read)."],
   }
 }
 
 /** The row for an account in the list. Short: it has to fit a phone. The ● in front of the row says which account this project uses. */
 export function describeAccount(account: PublicAccount) {
-  return [account.host, account.default ? "default" : "", account.pinned ? "pinned here" : "", account.source === "env" ? "env" : "", account.refused ? "token refused" : ""].filter(Boolean).join(" · ")
+  return [account.host, account.default ? "default" : "", account.pinned ? "pinned" : "", account.source === "env" ? "env" : "", account.refused ? "refused" : ""].filter(Boolean).join(" · ")
 }
 
 /** Which account each host uses in this project: the one pinned here, else the host's default. */
@@ -126,7 +123,7 @@ export function createAccounts(input: { host: BoardHost; resetKeys: () => void }
             </For>
             <box marginTop={1} border borderStyle="rounded" borderColor={theme.border} paddingLeft={1} paddingRight={1} flexDirection="row" flexShrink={0}>
               <text fg={length() ? theme.text.base : theme.text.muted} wrapMode="none" flexGrow={1} flexShrink={1}>
-                {length() ? `${"•".repeat(Math.min(length(), 48))}${length() > 48 ? `… (${length()})` : ""}` : "paste the token here"}
+                {length() ? `${"•".repeat(Math.min(length(), 48))}${length() > 48 ? `… (${length()})` : ""}` : "token"}
               </text>
               <input
                 focused
@@ -144,7 +141,7 @@ export function createAccounts(input: { host: BoardHost; resetKeys: () => void }
               />
             </box>
             <text fg={theme.text.muted} marginTop={1}>
-              enter to add · esc to cancel
+              enter to add
             </text>
           </box>
         ),
@@ -157,10 +154,10 @@ export function createAccounts(input: { host: BoardHost; resetKeys: () => void }
 
   /** Checks the token with the host, saves the account, and says whose it is. */
   const addWith = async (kind: Kind, hostName: string, token: string) => {
-    toast(`Checking the token with ${hostName}…`, "info")
+    toast("Checking…", "info")
     try {
       const added = await api.addAccount({ kind, host: hostName, token })
-      toast(`Signed in to ${hostName} as ${added.login}.`, "success")
+      toast(`Signed in as ${added.login}.`, "success")
       return true
     } catch (error) {
       toast(message(error), "error")
@@ -174,26 +171,26 @@ export function createAccounts(input: { host: BoardHost; resetKeys: () => void }
     let hostName = fixed?.host
     if (!kind) {
       kind = await host.dialogs.select<Kind>({
-        title: "Add an account: which platform?",
+        title: "Platform",
         options: [
-          { title: "GitHub", value: "github", description: "github.com, GitHub Enterprise" },
-          { title: "GitLab", value: "gitlab", description: "gitlab.com, self-hosted GitLab" },
+          { title: "GitHub", value: "github" },
+          { title: "GitLab", value: "gitlab" },
         ],
       })
       if (!kind) return
     }
     if (!hostName) {
       const picked = await host.dialogs.select<string>({
-        title: `${NAMES[kind]}: which host?`,
+        title: "Host",
         options: [
           { title: MAIN_HOST[kind], value: MAIN_HOST[kind] },
-          { title: "Another host…", value: "", description: kind === "gitlab" ? "self-hosted" : "Enterprise" },
+          { title: "Other…", value: "" },
         ],
       })
       if (picked === undefined) return
       hostName = picked
       if (!hostName) {
-        const typed = await askLine(`${NAMES[kind]}: host name`, "The name of the server, without https://.", "code.corp.com")
+        const typed = await askLine("Host name", "Without https://", "code.corp.com")
         if (!typed) return
         hostName = typed.replace(/^https?:\/\//i, "").replace(/\/.*$/, "").toLowerCase()
       }
@@ -201,19 +198,19 @@ export function createAccounts(input: { host: BoardHost; resetKeys: () => void }
     const importable = await api.importable({ kind, host: hostName }).then((r) => r.available, () => false)
     const tool = kind === "github" ? "gh" : "glab"
     const way = await host.dialogs.select<"import" | "paste" | "open">({
-      title: `${NAMES[kind]}: how do you sign in?`,
+      title: "Sign in",
       options: [
-        ...(importable ? [{ title: `Import the ${tool} login`, value: "import" as const, description: "copies its token" }] : []),
+        ...(importable ? [{ title: `Import ${tool} login`, value: "import" as const }] : []),
         { title: "Paste a token", value: "paste" },
-        { title: "Open the token page", value: "open", description: "then paste it" },
+        { title: "Open token page", value: "open" },
       ] as SelectOption<"import" | "paste" | "open">[],
     })
     if (!way) return
     if (way === "import") {
-      toast(`Checking the ${tool} login with ${hostName}…`, "info")
+      toast("Checking…", "info")
       try {
         const added = await api.importAccount({ kind, host: hostName })
-        toast(`Signed in to ${hostName} as ${added.login}.`, "success")
+        toast(`Signed in as ${added.login}.`, "success")
       } catch (error) {
         toast(message(error), "error")
       }
@@ -222,44 +219,44 @@ export function createAccounts(input: { host: BoardHost; resetKeys: () => void }
     const help = tokenHelp(kind, hostName)
     if (host.insecure?.()) {
       const go = await host.dialogs.select<"go" | "stop">({
-        title: "This connection is not private",
+        title: "Not a private connection",
         options: [
-          { title: "Stop", value: "stop", description: "use https, or open the board on the machine itself" },
-          { title: "Send the token anyway", value: "go", description: "readable by anyone on the network" },
+          { title: "Stop", value: "stop" },
+          { title: "Send anyway", value: "go" },
         ],
       })
       if (go !== "go") return
     }
     if (way === "open") host.navigation.openUrl(help.url)
-    const token = await askSecret(`${NAMES[kind]}: paste a token`, [`Host: ${hostName}`, ...help.lines, ...(way === "open" ? [] : [`Make one at ${help.url}`])])
+    const token = await askSecret("Token", [`${NAMES[kind]} · ${hostName}`, ...help.lines, ...(way === "open" ? [] : [help.url])])
     if (!token) return
     await addWith(kind, hostName, token)
   }
 
   const accountMenu = async (account: PublicAccount, here: boolean) => {
     const choice = await host.dialogs.select<"use" | "default" | "unpin" | "token" | "remove">({
-      title: `${account.login} on ${account.host}`,
+      title: `${account.login}@${account.host}`,
       options: [
-        { title: "Use it in this project", value: "use", disabled: here && account.pinned },
-        { title: "Use the host's default here", value: "unpin", disabled: !account.pinned },
-        { title: "Make it the default", value: "default", disabled: account.default || account.source === "env", description: account.host },
-        { title: "Replace the token", value: "token", disabled: account.source === "env" },
-        { title: "Remove the account", value: "remove", disabled: account.source === "env", description: account.source === "env" ? "from an environment variable" : "forgets the token" },
+        { title: "Use in this project", value: "use", disabled: here && account.pinned },
+        { title: "Use default here", value: "unpin", disabled: !account.pinned },
+        { title: "Make default", value: "default", disabled: account.default || account.source === "env" },
+        { title: "Replace token", value: "token", disabled: account.source === "env" },
+        { title: "Remove", value: "remove", disabled: account.source === "env" },
       ],
     })
-    if (!choice) return false
+    // Escape in a menu goes back to the list, not out of the screen.
+    if (!choice) return
     try {
       if (choice === "use") await api.pinAccount({ id: account.id })
       else if (choice === "unpin") await api.pinAccount({ id: "", host: account.host })
       else if (choice === "default") await api.setDefaultAccount({ id: account.id })
       else if (choice === "remove") {
         await api.removeAccount({ id: account.id })
-        toast(`Removed ${account.login} on ${account.host}.`, "success")
+        toast(`Removed ${account.login}.`, "success")
       } else await addFlow({ kind: account.kind, host: account.host })
     } catch (error) {
       toast(message(error), "error")
     }
-    return true
   }
 
   /** The accounts screen. It comes back to the list after each step, until it is dismissed. */
@@ -278,19 +275,19 @@ export function createAccounts(input: { host: BoardHost; resetKeys: () => void }
         size: "large",
         options: [
           ...rows.map((account): SelectOption<string> => ({
-            title: `${NAMES[account.kind]}: ${account.login || "(an environment token)"}`,
+            title: account.login || "env token",
             value: account.id,
             description: describeAccount(account),
             current: used.has(account.id),
           })),
-          { title: rows.length ? "Add another account…" : "Add an account…", value: "+add", description: rows.length ? undefined : "none yet: no PR access" },
+          { title: "Add account…", value: "+add" },
         ],
       })
       if (!choice) return
       if (choice === "+add") await addFlow()
       else {
         const account = rows.find((a) => a.id === choice)
-        if (account && !(await accountMenu(account, used.has(account.id)))) return
+        if (account) await accountMenu(account, used.has(account.id))
       }
     }
   }
