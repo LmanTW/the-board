@@ -3,8 +3,9 @@
 // The page is public (it holds code, no data); everything it reads goes through OpenCode's API, which checks
 // credentials. A browser that is already signed in to OpenCode sends its session cookie and needs nothing more.
 // Otherwise the page asks for the server password once and trades it the way `opencode pair` does (POST /api/pair,
-// then GET /auth/connect/<code>), so the password is not kept. A server answers with a token, which the page stores and
-// sends in place of the password, or with a session cookie. If the exchange is refused the password stays in memory for
+// then GET /auth/connect/<code>), so the password is not kept. The session cookie it sets is HttpOnly, so it is the first choice.
+// Where the browser ends up with no cookie (a tunnel that rewrites the Host header, or a server that only gives tokens) the page asks for
+// a token and keeps it in local storage, to sign in with after a reload. If the exchange is refused the password stays in memory for
 // this page load only.
 
 export interface SignInResult {
@@ -65,27 +66,35 @@ const connect = (code: string, accept: string, send: Fetch) =>
     credentials: "same-origin",
   })
 
+const tokenOf = async (response: Response) => {
+  if (!response.ok) return undefined
+  const body = (await response.json().catch(() => undefined)) as { token?: string; data?: { token?: string } } | undefined
+  return body?.token ?? body?.data?.token
+}
+
 /**
- * Trades a good password for a token or a session cookie. Resolves to what the page signs in with, or undefined when
- * the server gave neither. Asked for JSON, the connect link answers with a token. A server that only knows cookies
- * answers a browser (Accept: text/html) with a redirect and a Set-Cookie header; the redirect is not followed.
+ * Trades a good password for a session cookie, or, when the server gives none, for a token. Resolves to what the page signs in with
+ * ({} for the cookie, { password: token } for a token), or undefined when the server gave neither.
+ *
+ * The cookie comes first: it is HttpOnly, so no script on the page can read it, and the browser ends it with the session. A token has
+ * to be kept where the page can read it, so it is only for a server that cannot set a cookie, or a connection that loses it (a tunnel
+ * that rewrites the Host header makes the browser refuse the cookie). Asked for a page (Accept: text/html), the connect link answers
+ * with a redirect and a Set-Cookie header; the redirect is not followed. A server that answers with a token instead is asked once more
+ * for JSON, because a code works once.
  */
 export async function exchangeForSession(password: string, send: Fetch = fetch): Promise<SignInResult | undefined> {
   try {
     const code = await pairCode(password, send)
     if (!code) return undefined
-    const response = await connect(code, "application/json", send)
-    const body = response.ok
-      ? ((await response.json().catch(() => undefined)) as { token?: string; data?: { token?: string } } | undefined)
-      : undefined
-    const token = body?.token ?? body?.data?.token
-    if (token) return (await passwordWorks(token, send)) ? { password: token } : undefined
+    const first = await connect(code, "text/html", send)
     if (await hasSession(send)) return {}
-    // A code works once, so the cookie request needs its own.
+    // Some servers answer the page request with the token itself.
+    const given = await tokenOf(first)
+    if (given) return (await passwordWorks(given, send)) ? { password: given } : undefined
     const next = await pairCode(password, send)
     if (!next) return undefined
-    await connect(next, "text/html", send)
-    return (await hasSession(send)) ? {} : undefined
+    const token = await tokenOf(await connect(next, "application/json", send))
+    return token && (await passwordWorks(token, send)) ? { password: token } : undefined
   } catch {
     return undefined
   }
@@ -112,7 +121,9 @@ export async function submitPassword(
   const result = await exchangeForSession(password, send)
   if (!result) return { password }
   try {
+    // A cookie makes a kept token needless, and an old one should not outlive it.
     if (result.password) storage?.setItem(TOKEN_KEY, result.password)
+    else storage?.removeItem(TOKEN_KEY)
   } catch {}
   return result
 }

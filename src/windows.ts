@@ -126,10 +126,35 @@ export function gitBash(env: NodeJS.ProcessEnv = process.env): string | undefine
   return [env.THE_BOARD_BASH ?? "", ...fromGit, ...usual].find((file) => file && existsSync(file))
 }
 
-/** Leaves a file to the current user alone, which a file mode does not do on Windows. */
+const system32 = (name: string) => join(process.env.SystemRoot ?? "C:\\Windows", "System32", name)
+
+let ownSid: string | undefined
+
+/**
+ * The current user's security identifier. It names the user the same way for a local account, a domain account and a Microsoft
+ * account, where "DOMAIN\\name" may not resolve (a Microsoft account's name is not the folder's).
+ */
+export function userSid() {
+  if (ownSid) return ownSid
+  try {
+    const out = execFileSync(system32("whoami.exe"), ["/user", "/fo", "csv", "/nh"], { windowsHide: true, timeout: 10_000 }).toString()
+    ownSid = out.match(/S-1-[\d-]+/)?.[0]
+  } catch {}
+  return ownSid
+}
+
+/**
+ * Leaves a file to the current user alone, which a file mode does not do on Windows. Throws when it cannot: the caller is about to
+ * put a token in the file, and a file that others can read must not get one.
+ */
 export function ownerOnly(file: string) {
-  const user = [process.env.USERDOMAIN, userInfo().username].filter(Boolean).join("\\")
-  execFileSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "icacls.exe"), [resolve(file), "/inheritance:r", "/grant:r", `${user}:F`], { stdio: "ignore", windowsHide: true, timeout: 10_000 })
+  const sid = userSid()
+  const user = sid ? `*${sid}` : [process.env.USERDOMAIN, userInfo().username].filter(Boolean).join("\\")
+  try {
+    execFileSync(system32("icacls.exe"), [resolve(file), "/inheritance:r", "/grant:r", `${user}:F`], { stdio: "ignore", windowsHide: true, timeout: 10_000 })
+  } catch (error) {
+    throw new Error(`Could not limit ${file} to its owner: ${error instanceof Error ? error.message : String(error)}`)
+  }
 }
 
 /** Starts a bash script in a job object of its own, with no window. Throws when it cannot. */

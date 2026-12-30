@@ -1,4 +1,4 @@
-import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { cpus, freemem, totalmem } from "node:os"
 import { processStart, WINDOWS, windowsBootId } from "./windows.js"
 
@@ -123,6 +123,9 @@ export function replaceFile(tmp: string, file: string) {
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)
         continue
       }
+      // Last resort: write into the file that is there, which keeps its access list. A file made here would take the folder's, and the
+      // accounts file must not.
+      if (!existsSync(file)) throw error
       writeFileSync(file, readFileSync(tmp))
       return rmSync(tmp, { force: true })
     }

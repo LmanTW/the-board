@@ -3,8 +3,8 @@ import { exchangeForSession, hasSession, passwordWorks, signInQuietly, submitPas
 
 // A stand-in for OpenCode's server: /api/info is 200 for the right Basic password or a session cookie that
 // /auth/connect/<code> hands out once /api/pair gave the code.
-function server(options: { pairing?: boolean; cookieWorks?: boolean; tokens?: boolean } = {}) {
-  const { pairing = true, cookieWorks = true, tokens = false } = options
+function server(options: { pairing?: boolean; cookieWorks?: boolean; tokens?: boolean; tokenInPage?: boolean } = {}) {
+  const { pairing = true, cookieWorks = true, tokens = false, tokenInPage = false } = options
   let cookie = false
   const calls: string[] = []
   const send = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
@@ -22,7 +22,7 @@ function server(options: { pairing?: boolean; cookieWorks?: boolean; tokens?: bo
     }
     if (url === "/auth/connect/abc") {
       expect(init.redirect).toBe("manual")
-      if (tokens && headers.get("accept") === "application/json") return Response.json({ token: "tok" })
+      if (tokens && (tokenInPage || headers.get("accept") === "application/json")) return Response.json({ token: "tok" })
       cookie = cookieWorks
       return new Response(null, { status: 302 })
     }
@@ -60,12 +60,42 @@ describe("board sign-in", () => {
     expect(await signInQuietly(send)).toEqual({})
   })
 
-  test("a server that answers with a token: it is stored and signs in after a reload", async () => {
-    const { send, hasCookie } = server({ tokens: true })
+  test("the cookie comes first: when the browser keeps it, no token is asked for or stored", async () => {
+    const { send, calls, hasCookie } = server({ tokens: true })
+    const storage = memory()
+    expect(await submitPassword("right", send, storage)).toEqual({})
+    expect(hasCookie()).toBe(true)
+    expect(storage.getItem("the-board.token")).toBeNull()
+    expect(calls.filter((call) => call.startsWith("GET /auth/connect/"))).toHaveLength(1)
+  })
+
+  test("a cookie the browser refuses (a tunnel that rewrites Host): a token is asked for, stored, and signs in after a reload", async () => {
+    const { send, hasCookie } = server({ tokens: true, cookieWorks: false })
     const storage = memory()
     expect(await submitPassword("right", send, storage)).toEqual({ password: "tok" })
     expect(hasCookie()).toBe(false)
+    expect(storage.getItem("the-board.token")).toBe("tok")
     expect(await signInQuietly(send, storage)).toEqual({ password: "tok" })
+  })
+
+  test("a server that gives the token for the page request too: used at once, with no second code", async () => {
+    const { send, calls } = server({ tokens: true, tokenInPage: true, cookieWorks: false })
+    expect(await submitPassword("right", send, memory())).toEqual({ password: "tok" })
+    expect(calls.filter((call) => call.startsWith("POST /api/pair"))).toHaveLength(1)
+  })
+
+  test("signing in again with a cookie drops a token kept from before", async () => {
+    const storage = memory()
+    storage.setItem("the-board.token", "old")
+    expect(await submitPassword("right", server().send, storage)).toEqual({})
+    expect(storage.getItem("the-board.token")).toBeNull()
+  })
+
+  test("a token the server does not accept is not trusted", async () => {
+    const { send } = server({ tokens: false, cookieWorks: false })
+    const lying = (async (input: RequestInfo | URL, init: RequestInit = {}) =>
+      String(input) === "/auth/connect/abc" && new Headers(init.headers).get("accept") === "application/json" ? Response.json({ token: "forged" }) : send(input, init)) as typeof fetch
+    expect(await submitPassword("right", lying, memory())).toEqual({ password: "right" })
   })
 
   test("a stored token the server refuses is dropped", async () => {

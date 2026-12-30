@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { replaceFile } from "../src/proc.ts"
 import { CommandQueue } from "../src/queue.ts"
 import { gitBash, processStart, WINDOWS, windowsBootId } from "../src/windows.ts"
 
@@ -10,6 +11,17 @@ const until = async (done: () => boolean, ms = 30_000) => {
   for (const start = Date.now(); !done() && Date.now() - start < ms; ) await new Promise((r) => setTimeout(r, 50))
   expect(done()).toBe(true)
 }
+
+test("a finished temporary file takes the place of the file, on every system", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "board replace-"))
+  const file = join(dir, "state.json")
+  const tmp = `${file}.tmp`
+  await Bun.write(file, "old")
+  await Bun.write(tmp, "new")
+  replaceFile(tmp, file)
+  expect(readFileSync(file, "utf8")).toBe("new")
+  expect(existsSync(tmp)).toBe(false)
+})
 
 describe.skipIf(!WINDOWS)("the queue on Windows", () => {
   const open = (options = {}) => {
