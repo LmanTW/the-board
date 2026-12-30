@@ -22,7 +22,7 @@ export function tokenHelp(kind: Kind, host: string): { url: string; lines: strin
   }
 }
 
-/** The row for an account in the list. Short: it has to fit a phone. The ● in front of the row says which account this project uses. */
+/** The row for an account in the list. Short: it has to fit a phone. The marker in front of the row says which account this project uses. */
 export function describeAccount(account: PublicAccount, hostKnown = false) {
   return [hostKnown ? "" : account.host, account.default ? "default" : "", account.pinned ? "pinned" : "", account.source === "env" ? "env" : "", account.refused ? "refused" : ""].filter(Boolean).join(" · ")
 }
@@ -155,7 +155,7 @@ export function createAccounts(input: { host: BoardHost; resetKeys: () => void }
 
   /** Checks the token with the host, saves the account, and says whose it is. */
   const addWith = async (kind: Kind, hostName: string, token: string) => {
-    toast("Checking…", "info")
+    toast("Checking", "info")
     try {
       const added = await api.addAccount({ kind, host: hostName, token })
       toast(`Signed in as ${added.login}.`, "success")
@@ -185,7 +185,7 @@ export function createAccounts(input: { host: BoardHost; resetKeys: () => void }
         title: "Host",
         options: [
           { title: MAIN_HOST[kind], value: MAIN_HOST[kind] },
-          { title: "Other…", value: "" },
+          { title: "Other", value: "" },
         ],
       })
       if (picked === undefined) return
@@ -208,7 +208,7 @@ export function createAccounts(input: { host: BoardHost; resetKeys: () => void }
     })
     if (!way) return
     if (way === "import") {
-      toast("Checking…", "info")
+      toast("Checking", "info")
       try {
         const added = await api.importAccount({ kind, host: hostName })
         toast(`Signed in as ${added.login}.`, "success")
@@ -271,17 +271,20 @@ export function createAccounts(input: { host: BoardHost; resetKeys: () => void }
         return
       }
       const used = usedHere(rows)
+      // The layout of OpenCode's own account list: "Add account" first, the accounts under "Connected accounts".
       const choice = await host.dialogs.select<string>({
         title: "Accounts",
         size: "large",
+        placeholder: "Search",
         options: [
+          { title: "Add account", value: "+add" },
           ...rows.map((account): SelectOption<string> => ({
             title: account.login || "env token",
             value: account.id,
             description: describeAccount(account),
             current: used.has(account.id),
+            category: "Connected accounts",
           })),
-          { title: "Add account…", value: "+add" },
         ],
       })
       if (!choice) return
@@ -304,16 +307,25 @@ export function createAccounts(input: { host: BoardHost; resetKeys: () => void }
     const used = usedHere(current.choices)
     const pinned = current.choices.some((a) => a.pinned)
     const picked = await host.dialogs.select<string>({
-      title: `Account · ${current.host}`,
+      title: current.host,
+      placeholder: "Search",
       options: [
-        ...current.choices.map((account): SelectOption<string> => ({ title: account.login || "env token", value: account.id, description: describeAccount(account, true), current: used.has(account.id) })),
+        { title: "Add account", value: "+add" },
         ...(pinned ? [{ title: "Host default", value: "+default" } as SelectOption<string>] : []),
-        { title: "All accounts…", value: "+all" },
+        { title: "All accounts", value: "+all" },
+        ...current.choices.map((account): SelectOption<string> => ({
+          title: account.login || "env token",
+          value: account.id,
+          description: describeAccount(account, true),
+          current: used.has(account.id),
+          category: "Connected accounts",
+        })),
       ],
     })
     if (!picked) return
     try {
       if (picked === "+all") return await open()
+      if (picked === "+add") return await addFlow(current.kind ? { kind: current.kind, host: current.host } : undefined)
       if (picked === "+default") await api.pinAccount({ id: "", host: current.host })
       else await api.pinAccount({ id: picked })
     } catch (error) {

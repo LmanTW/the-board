@@ -374,7 +374,7 @@ export function Board(props: { host: BoardHost }) {
             <box marginTop={1} flexShrink={0}>
               <text fg={theme.info}>{state().status === "error" ? "Failed:" : "The agent:"}</text>
             </box>
-            <Show when={state().status !== "waiting"} fallback={<text fg={color("muted")}>Waiting for the agent…</text>}>
+            <Show when={state().status !== "waiting"} fallback={<text fg={color("muted")}>Waiting for the agent</text>}>
               <Show
                 when={long()}
                 fallback={
@@ -450,8 +450,8 @@ export function Board(props: { host: BoardHost }) {
             hint: option.description,
             recommended: option.recommended,
           })),
-          { label: "Write your own answer…", value: "custom", extra: true },
-          { label: "Ask the agent about this…", value: "btw", extra: true, hint: q.thinking ? "The agent is answering your last side question…" : undefined },
+          { label: "Write your own answer", value: "custom", extra: true },
+          { label: "Ask the agent about this", value: "btw", extra: true, hint: q.thinking ? "The agent is answering your last side question" : undefined },
         ]
         let done = false
         const finish = (value: string | undefined) => {

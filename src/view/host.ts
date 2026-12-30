@@ -90,10 +90,12 @@ export interface SelectOption<T> {
    * loses its start (…/projects/app) when it does not fit, where prose would wrap.
    */
   descriptionIsLabel?: boolean
-  /** Marks the option that is in effect now with a ● in front of it. */
+  /** Marks the option that is in effect now with a small square in the margin, as OpenCode does. */
   current?: boolean
   /** Muted text at the right end of the row (the account a project signs in with, for example). Searchable. */
   aside?: string
+  /** A heading the row is listed under, like "Connected accounts" in OpenCode's own account list. Rows of one category must be next to each other; rows without one come first. */
+  category?: string
 }
 
 export interface DialogOptions {

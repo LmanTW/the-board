@@ -180,11 +180,13 @@ export function createWebHost(options: WebHostOptions) {
             onClose: () => finish(undefined),
             // The layout of OpenCode's DialogSelect: a bold title with a muted "esc" at the right, a blank row, then
             // the list. Rows are inset by one cell, the focused row is dark text on the accent color, the option that
-            // is in effect carries a ●, and the pointer moves the focus only when it moves (not when rows scroll).
+            // is in effect carries a small square in the margin, and the pointer moves the focus only when it moves (not when rows scroll).
             render: () => {
               const dimensions = useTerminalDimensions()
               // Rows the list wants: on a phone an option with a path or a description takes a second row, which the list must leave room for.
-              const wanted = () => shown().reduce((rows, option) => rows + 1 + (narrow() && option.description ? (option.descriptionIsLabel ? 1 : 2) : 0) + (narrow() && option.aside ? 1 : 0), 0)
+              // A category heading takes a row, and a blank one before it unless it is the first row.
+              const headings = (option: SelectOption<T>, index: number) => (option.category && shown()[index - 1]?.category !== option.category ? (index === 0 ? 1 : 2) : 0)
+              const wanted = () => shown().reduce((rows, option, index) => rows + headings(option, index) + 1 + (narrow() && option.description ? (option.descriptionIsLabel ? 1 : 2) : 0) + (narrow() && option.aside ? 1 : 0), 0)
               const height = () => Math.min(wanted(), Math.max(3, Math.floor(dimensions().height / 2) - 6))
               // A phone has about 35 columns: the dialog's side padding and the option indent leave room for four words.
               const narrow = () => dimensions().width < 70
@@ -193,7 +195,7 @@ export function createWebHost(options: WebHostOptions) {
               const room = () => Math.max(8, Math.min(dialogWidth(input.size === "large" ? "large" : "medium"), dimensions().width - 2) - 2 * pad() - 7)
               const fit = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
               // What an option's own line may take: the dialog's width less the padding of the dialog, the list and the row.
-              const lineRoom = (current: boolean) => Math.max(8, Math.min(dialogWidth(input.size === "large" ? "large" : "medium"), dimensions().width - 2) - 2 * pad() - 4 - (current ? 2 : 0))
+              const lineRoom = (current: boolean) => Math.max(8, Math.min(dialogWidth(input.size === "large" ? "large" : "medium"), dimensions().width - 2) - 2 * pad() - 2 - (current ? 2 : 0))
               let list: { scrollChildIntoView?(id: string): void } | undefined
               createEffect(() => {
                 const position = cursor()
@@ -201,8 +203,8 @@ export function createWebHost(options: WebHostOptions) {
               })
               return (
                 <box flexDirection="column">
-                <box flexDirection="column" paddingLeft={pad()} paddingRight={pad()} paddingBottom={1}>
-                  <box flexDirection="row" justifyContent="space-between" gap={2} paddingLeft={1} paddingRight={1}>
+                <box flexDirection="column" paddingBottom={1}>
+                  <box flexDirection="row" justifyContent="space-between" gap={2} paddingLeft={pad() + 1} paddingRight={pad() + 1}>
                     <text attributes={TextAttributes.BOLD} fg={theme.text.base} flexShrink={1} wrapMode="none">
                       {fit(input.title, room())}
                     </text>
@@ -212,7 +214,7 @@ export function createWebHost(options: WebHostOptions) {
                   </box>
                   <box height={1} flexShrink={0} />
                   <Show when={input.placeholder !== undefined}>
-                    <box paddingLeft={1} paddingRight={1} paddingBottom={1} flexShrink={0}>
+                    <box paddingLeft={pad() + 1} paddingRight={pad() + 1} paddingBottom={1} flexShrink={0}>
                       <input
                         focused
                         placeholder={input.placeholder}
@@ -225,39 +227,51 @@ export function createWebHost(options: WebHostOptions) {
                   </Show>
                   <scrollbox
                     ref={(el: any) => (list = el)}
-                    paddingLeft={1}
                     paddingRight={1}
                     scrollbarOptions={{ visible: false }}
                     height={height()}
                     flexShrink={0}
                   >
                     <Show when={shown().length === 0}>
-                      <text fg={theme.text.muted}>No results found</text>
+                      <box paddingLeft={pad()}>
+                        <text fg={theme.text.muted}>No results found</text>
+                      </box>
                     </Show>
                     <For each={shown()}>
                       {(option, index) => {
                         const active = () => cursor() === index() && (!options.touch || keyed())
                         const fg = () =>
-                          option.disabled ? theme.text.muted : active() ? theme.focused.text : option.current ? theme.selected.text : theme.text.base
+                          option.disabled ? theme.text.muted : active() ? theme.focused.text : theme.text.base
                         return (
+                          <box flexDirection="column">
+                          <Show when={headings(option, index()) > 0}>
+                            <box paddingTop={index() === 0 ? 0 : 1} paddingLeft={pad() + 1}>
+                              <text attributes={TextAttributes.BOLD} fg={theme.text.muted} wrapMode="none">{option.category}</text>
+                            </box>
+                          </Show>
                           <box
                             id={`select-option-${index()}`}
+                            flexDirection="row"
                             onMouseMove={() => !option.disabled && cursor() !== index() && setCursor(index())}
                             onMouseDown={() => !option.disabled && setCursor(index())}
                             onMouseUp={() => !option.disabled && finish(option.value)}
                           >
+                            {/* The focused row has a bar in the dialog's left margin, as OpenCode's list has. */}
+                            <text flexShrink={0} fg={theme.selected.text} wrapMode="none">{active() ? "┃" : " "}</text>
                             <box
                               flexDirection="row"
-                              gap={1}
-                              paddingLeft={option.current ? 1 : narrow() ? 1 : 3}
+                              flexGrow={1}
+                              gap={narrow() ? 0 : 1}
+                              paddingLeft={narrow() ? 0 : 1}
                               paddingRight={narrow() ? 1 : 3}
                               backgroundColor={active() ? theme.focused.background : transparent}
                             >
-                              <Show when={option.current}>
-                                <text flexShrink={0} fg={fg()}>
-                                  ●
+                              {/* bar (1) + padding + marker (1) + gap lands the title where the dialog's title and search box start: pad() + 1. */}
+                              <box width={1} flexShrink={0}>
+                                <text flexShrink={0} fg={active() ? theme.focused.text : theme.selected.text}>
+                                  {option.current ? "▪" : " "}
                                 </text>
-                              </Show>
+                              </box>
                               <box flexGrow={1} flexDirection="column">
                                 <box flexDirection="row" gap={2}>
                                   <text fg={fg()} overflow="hidden" wrapMode="none" flexGrow={1} flexShrink={1}>
@@ -291,6 +305,7 @@ export function createWebHost(options: WebHostOptions) {
                               </box>
                             </box>
                           </box>
+                          </box>
                         )
                       }}
                     </For>
@@ -300,7 +315,7 @@ export function createWebHost(options: WebHostOptions) {
                     action's name indented and its key muted after it. */}
                 <Show when={input.footer?.length}>
                   <box flexDirection="column" backgroundColor={theme.raised.high} paddingTop={1} paddingBottom={1} paddingLeft={narrow() ? 2 : 4} paddingRight={narrow() ? 2 : 4} flexShrink={0}>
-                    <box flexDirection="row" gap={3}>
+                    <box flexDirection="row" gap={2}>
                       <For each={input.footer}>
                         {(action) => (
                           <box flexDirection="row" gap={1} flexShrink={0} onMouseUp={() => finish(action.value)}>

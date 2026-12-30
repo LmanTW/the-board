@@ -10,6 +10,9 @@ First public release.
 - The web board follows the browser's light or dark setting, live: the board's colors, the page behind it, the scrollbars and
   the sign-in form all switch when the setting does, without a reload. The light palette keeps every text color at 4.5:1 or
   more against its page.
+- The account dialogs are laid out like OpenCode's own account list: a title with `esc`, a search box, "Add account" first and the accounts under a
+  "Connected accounts" heading (select options take an optional `category`). The account in use has OpenCode's small square in the margin.
+  Labels no longer end in "…" ("Add account", "All accounts", "Other"), as OpenCode's do not.
 - The project bar is part of the board in the TUI too: `Project: <path>  ctrl+p projects  Account: <login> ctrl+a account` (two lines on a phone).
   The account selector moved there from the tab row. The TUI board keeps its own current project, so you can switch project whatever session
   is shown, and `/board` on the home screen opens the board as a full-screen page (inside a session it is still the side panel).

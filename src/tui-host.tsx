@@ -147,7 +147,7 @@ export function createTuiHost(context: Context, sessionID: () => string): BoardH
           title: input.title,
           placeholder: input.placeholder,
           // OpenCode marks the option in effect itself, from `current`; a path or an id is a description to it, and its `footer` is the text at the right of the row.
-          options: input.options.map((option) => ({ title: option.title, value: option.value, description: option.description, footer: option.aside, disabled: option.disabled })),
+          options: input.options.map((option) => ({ title: option.title, value: option.value, description: option.description, footer: option.aside, category: option.category, disabled: option.disabled })),
           current: input.options.find((option) => option.current)?.value,
           actions: input.footer?.map((action) => ({
             bind: action.bind,
