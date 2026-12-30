@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/solid */
+import { TextAttributes } from "@opentui/core"
 import { createSignal, For } from "solid-js"
 import type { PublicAccount } from "../forge/accounts.js"
 import type { BoardHost, SelectOption } from "./host.js"
@@ -22,7 +23,7 @@ export function tokenHelp(kind: Kind, host: string): { url: string; lines: strin
   }
 }
 
-/** The row for an account in the list. Short: it has to fit a phone. The ● in front of the row says which account this project uses. */
+/** The row for an account in the list. Short: it has to fit a phone. The marker in front of the row says which account this project uses. */
 export function describeAccount(account: PublicAccount, hostKnown = false) {
   return [hostKnown ? "" : account.host, account.default ? "default" : "", account.pinned ? "pinned" : "", account.source === "env" ? "env" : "", account.refused ? "refused" : ""].filter(Boolean).join(" · ")
 }
@@ -67,7 +68,7 @@ export function createAccounts(input: { host: BoardHost; resetKeys: () => void }
         () => (
           <box flexDirection="column" paddingLeft={2} paddingRight={2} paddingBottom={1}>
             <box flexDirection="row" justifyContent="space-between">
-              <text fg={theme.text.base} wrapMode="none" flexShrink={1}>{title}</text>
+              <text attributes={TextAttributes.BOLD} fg={theme.text.base} wrapMode="none" flexShrink={1}>{title}</text>
               <text fg={theme.text.muted} flexShrink={0}>esc</text>
             </box>
             <text fg={theme.text.muted} wrapMode="word">
@@ -112,7 +113,7 @@ export function createAccounts(input: { host: BoardHost; resetKeys: () => void }
         () => (
           <box flexDirection="column" paddingLeft={2} paddingRight={2} paddingBottom={1}>
             <box flexDirection="row" justifyContent="space-between">
-              <text fg={theme.text.base} wrapMode="none" flexShrink={1}>{title}</text>
+              <text attributes={TextAttributes.BOLD} fg={theme.text.base} wrapMode="none" flexShrink={1}>{title}</text>
               <text fg={theme.text.muted} flexShrink={0}>esc</text>
             </box>
             <For each={lines}>
@@ -155,10 +156,10 @@ export function createAccounts(input: { host: BoardHost; resetKeys: () => void }
 
   /** Checks the token with the host, saves the account, and says whose it is. */
   const addWith = async (kind: Kind, hostName: string, token: string) => {
-    toast("Checking…", "info")
+    toast("Checking", "info")
     try {
       const added = await api.addAccount({ kind, host: hostName, token })
-      toast(`Signed in as ${added.login}.`, "success")
+      toast(`Signed in as ${added.login}`, "success")
       return true
     } catch (error) {
       toast(message(error), "error")
@@ -185,7 +186,7 @@ export function createAccounts(input: { host: BoardHost; resetKeys: () => void }
         title: "Host",
         options: [
           { title: MAIN_HOST[kind], value: MAIN_HOST[kind] },
-          { title: "Other…", value: "" },
+          { title: "Other", value: "" },
         ],
       })
       if (picked === undefined) return
@@ -202,16 +203,16 @@ export function createAccounts(input: { host: BoardHost; resetKeys: () => void }
       title: "Sign in",
       options: [
         ...(importable ? [{ title: `Import ${tool} login`, value: "import" as const }] : []),
-        { title: "Paste a token", value: "paste" },
+        { title: "Paste token", value: "paste" },
         { title: "Open token page", value: "open" },
       ] as SelectOption<"import" | "paste" | "open">[],
     })
     if (!way) return
     if (way === "import") {
-      toast("Checking…", "info")
+      toast("Checking", "info")
       try {
         const added = await api.importAccount({ kind, host: hostName })
-        toast(`Signed in as ${added.login}.`, "success")
+        toast(`Signed in as ${added.login}`, "success")
       } catch (error) {
         toast(message(error), "error")
       }
@@ -238,11 +239,11 @@ export function createAccounts(input: { host: BoardHost; resetKeys: () => void }
     const choice = await host.dialogs.select<"use" | "default" | "unpin" | "token" | "remove">({
       title: `${account.login}@${account.host}`,
       options: [
-        { title: "Use in this project", value: "use", disabled: here && account.pinned },
-        { title: "Use default here", value: "unpin", disabled: !account.pinned },
+        { title: "Use in project", value: "use", disabled: here && account.pinned },
+        { title: "Use default", value: "unpin", disabled: !account.pinned },
         { title: "Make default", value: "default", disabled: account.default || account.source === "env" },
         { title: "Replace token", value: "token", disabled: account.source === "env" },
-        { title: "Remove", value: "remove", disabled: account.source === "env" },
+        { title: "Remove account", value: "remove", disabled: account.source === "env" },
       ],
     })
     // Escape in a menu goes back to the list, not out of the screen.
@@ -253,7 +254,7 @@ export function createAccounts(input: { host: BoardHost; resetKeys: () => void }
       else if (choice === "default") await api.setDefaultAccount({ id: account.id })
       else if (choice === "remove") {
         await api.removeAccount({ id: account.id })
-        toast(`Removed ${account.login}.`, "success")
+        toast(`Removed ${account.login}`, "success")
       } else await addFlow({ kind: account.kind, host: account.host })
     } catch (error) {
       toast(message(error), "error")
@@ -271,17 +272,20 @@ export function createAccounts(input: { host: BoardHost; resetKeys: () => void }
         return
       }
       const used = usedHere(rows)
+      // The layout of OpenCode's own account list: "Add account" first, the accounts under "Connected accounts".
       const choice = await host.dialogs.select<string>({
         title: "Accounts",
         size: "large",
+        placeholder: "Search",
         options: [
+          { title: "Add account", value: "+add" },
           ...rows.map((account): SelectOption<string> => ({
             title: account.login || "env token",
             value: account.id,
             description: describeAccount(account),
             current: used.has(account.id),
+            category: "Connected accounts",
           })),
-          { title: "Add account…", value: "+add" },
         ],
       })
       if (!choice) return
@@ -296,26 +300,33 @@ export function createAccounts(input: { host: BoardHost; resetKeys: () => void }
   /**
    * Switches the account this project signs in with on its host. The accounts on that host are listed with the one in use marked;
    * picking one pins it to this project, "Host default" lets the project follow the host's default again, and the last row goes on
-   * to the full list (add, remove, replace a token).
+   * to the full list (add, remove, replace a token). A folder with no git remote has no host to pick for, so it opens the full list:
+   * the accounts belong to the user, not to the folder, and are managed from anywhere.
    */
   const switchAccount = async (current: ProjectAccount) => {
-    if (current.state === "no-remote" || !current.host) {
-      toast("This folder has no git remote, so there is nothing to sign in to.", "info")
-      return
-    }
+    if (current.state === "no-remote" || !current.host) return open()
     const used = usedHere(current.choices)
     const pinned = current.choices.some((a) => a.pinned)
     const picked = await host.dialogs.select<string>({
-      title: `Account · ${current.host}`,
+      title: current.host,
+      placeholder: "Search",
       options: [
-        ...current.choices.map((account): SelectOption<string> => ({ title: account.login || "env token", value: account.id, description: describeAccount(account, true), current: used.has(account.id) })),
+        { title: "Add account", value: "+add" },
         ...(pinned ? [{ title: "Host default", value: "+default" } as SelectOption<string>] : []),
-        { title: "All accounts…", value: "+all" },
+        { title: "All accounts", value: "+all" },
+        ...current.choices.map((account): SelectOption<string> => ({
+          title: account.login || "env token",
+          value: account.id,
+          description: describeAccount(account, true),
+          current: used.has(account.id),
+          category: "Connected accounts",
+        })),
       ],
     })
     if (!picked) return
     try {
       if (picked === "+all") return await open()
+      if (picked === "+add") return await addFlow(current.kind ? { kind: current.kind, host: current.host } : undefined)
       if (picked === "+default") await api.pinAccount({ id: "", host: current.host })
       else await api.pinAccount({ id: picked })
     } catch (error) {

@@ -146,7 +146,6 @@ try {
   const web = createWebHost({
     api,
     renderer,
-    accounts: true,
     // https, or this very machine, is private enough for a token; anything else is not.
     insecure: !!live && location.protocol !== "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname),
     theme: scheme.theme,

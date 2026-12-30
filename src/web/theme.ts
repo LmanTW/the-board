@@ -11,15 +11,15 @@ const transparent = RGBA.fromInts(0, 0, 0, 0)
 /**
  * OpenCode's default theme ("opencode") as the installed OpenCode (v2.4.3) ships it, resolved by hand: the dark values are the
  * ones the real TUI draws with (checked against a truecolor capture of the board panel: text #ffffff, panel #141414 on an
- * OpenCode page of #080808, focused row #23344b). The board is that panel, so `background` is the panel's color, and the
- * dialogs and toasts go one and two steps above it. In that theme a selected board row only changes its text color and keeps a transparent
+ * OpenCode page of #080808, focused row #23344b). The board is that panel, so `background` is the panel's color. OpenCode's
+ * dialog is `raised.base` and its footer and toasts `raised.high`; it dims what is behind a dialog, which is what sets it apart. In that theme a selected board row only changes its text color and keeps a transparent
  * background, and the plain "action" text is the base text color.
  */
 const dark: Palette = {
   text: { base: rgb("#ffffff"), muted: rgb("#808080") },
   selected: { text: rgb("#7699fe"), background: transparent },
   background: rgb("#141414"),
-  raised: { base: rgb("#202020"), high: rgb("#303030") },
+  raised: { base: rgb("#141414"), high: rgb("#202020") },
   focused: { text: rgb("#ffffff"), background: rgb("#23344b") },
   action: rgb("#ffffff"),
   info: rgb("#7699fe"),
@@ -39,7 +39,7 @@ const light: Palette = {
   text: { base: rgb("#101010"), muted: rgb("#6b6b6b") },
   selected: { text: rgb("#3b5fd6"), background: transparent },
   background: rgb("#f2f2f2"),
-  raised: { base: rgb("#e6e6e6"), high: rgb("#d8d8d8") },
+  raised: { base: rgb("#f2f2f2"), high: rgb("#eeeeee") },
   focused: { text: rgb("#101010"), background: rgb("#d3ddf8") },
   action: rgb("#101010"),
   info: rgb("#3b5fd6"),

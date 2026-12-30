@@ -85,7 +85,7 @@ One entry loads every part: the server part (tools and hooks), the TUI part and 
 
 ## Use
 
-Open the board with the `/board` slash command or **Open the board** in the command palette. It has four tabs, on
+Open the board with the `/board` slash command or **Open board** in the command palette. It has four tabs, on
 `1` to `4`, and `tab` or the arrow keys switch between them:
 
 | Tab       | Shows                                                                                    |

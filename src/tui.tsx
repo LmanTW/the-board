@@ -12,9 +12,18 @@ function Panel(props: { sessionID: string }) {
   return <Board host={host} />
 }
 
+/** The board as a full-screen page: what /board opens on the home screen, where there is no session to hold a panel. */
+function HomePage() {
+  const context = usePlugin()
+  const host = createTuiHost(context, () => "")
+  onCleanup(() => host.dispose())
+  return <Board host={host} />
+}
+
 export default Plugin.define({
   id: "the-board.tui",
   setup(context) {
+    const disposePage = context.ui.router.register({ name: "the-board", render: () => <HomePage /> })
     const disposePanel = context.ui.slot({
       append: "session.panel",
       render: (panel) => (
@@ -42,6 +51,7 @@ export default Plugin.define({
       },
     })
     const dispose = () => {
+      disposePage?.()
       disposePanel?.()
       disposeFollow?.()
     }
@@ -50,16 +60,18 @@ export default Plugin.define({
       commands: [
         {
           id: "the-board.open",
-          title: "Open the board",
+          title: "Open board",
           group: "Board",
           slash: { name: "board" },
           palette: true,
           run: () => {
-            const opened = context.ui.panel.open("the-board")
-            panelState.keepOpen = opened
-            // The board is a panel of a session, and OpenCode opens a panel in the current session only: on the home screen there is none,
-            // and the command used to do nothing at all, with no message.
-            if (!opened) context.ui.toast.show({ message: "The board opens inside a session. Open or start a session, then run /board again.", variant: "warning" })
+            // Inside a session the board is its side panel. On the home screen there is no session to hold a panel, so it is a page of its own.
+            if (context.ui.panel.open("the-board")) {
+              panelState.keepOpen = true
+              return
+            }
+            panelState.keepOpen = false
+            context.ui.router.navigate({ type: "plugin", name: "the-board" })
           },
         },
       ],

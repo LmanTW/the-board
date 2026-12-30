@@ -1,9 +1,12 @@
 /** @jsxImportSource @opentui/solid */
-import { RGBA } from "@opentui/core"
+import { RGBA, TextAttributes } from "@opentui/core"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
 import { emptySnapshot, shareStructure, type Snapshot } from "../board.js"
 import { countsOf } from "../sync.js"
 import { createAccounts } from "./accounts.js"
+import { fitStart } from "./fit.js"
+import type { ProjectChoice } from "./host.js"
+import { projectAccountLabel } from "./project-accounts.js"
 import { NO_ACCOUNT } from "./project-accounts.js"
 import { buildRoadmap } from "../roadmap.js"
 import { isActive, lastSeen } from "../agents.js"
@@ -28,6 +31,9 @@ const age = (at: number) => {
 }
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
+
+/** What the project dialog resolves with when its Accounts action is picked. Not a path, so it cannot be a project. */
+const ACCOUNTS = "\0accounts"
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
@@ -152,13 +158,13 @@ export function Board(props: { host: BoardHost }) {
       return
     }
     if (host.navigation.isShowingSession(sessionID)) {
-      host.toast(`${label} belongs to this session.`)
+      host.toast(`${label} belongs to this session`)
       host.navigation.releaseFocus()
       return
     }
     try {
       if (host.navigation.openSession(sessionID)) host.navigation.releaseFocus()
-      else host.toast("This view cannot open agent sessions.", "warning")
+      else host.toast("This view cannot open agent sessions", "warning")
     } catch (error) {
       host.toast(`Could not open the session: ${message(error)}`, "error")
     }
@@ -184,7 +190,7 @@ export function Board(props: { host: BoardHost }) {
       options: [
         { title: "Cancel", value: "cancel" },
         {
-          title: "Delete the task",
+          title: "Delete task",
           value: "delete",
           description: effects.length ? `also removes ${effects.join(" and ")}; the PRs stay open on their host` : "cannot be undone",
         },
@@ -195,7 +201,7 @@ export function Board(props: { host: BoardHost }) {
       await api.deleteTask({ id: task.id })
       setSelectedTask(undefined)
       load()
-      host.toast(`Deleted "${task.title}".`, "success")
+      host.toast(`Deleted "${task.title}"`, "success")
     } catch (error) {
       host.toast(`Could not delete: ${message(error)}`, "error")
     }
@@ -207,27 +213,27 @@ export function Board(props: { host: BoardHost }) {
     const choice = await host.dialogs.select<string>({
       title: task.title,
       options: [
-        { title: "Copy the title", value: "copy" },
-        { title: "Go to the session", value: "session", disabled: !task.sessionID },
-        ...(archivable ? [{ title: "Archive the task", value: "archive" }] : []),
-        { title: "Delete the task", value: "delete" },
+        { title: "Copy title", value: "copy" },
+        { title: "Go to session", value: "session", disabled: !task.sessionID },
+        ...(archivable ? [{ title: "Archive task", value: "archive" }] : []),
+        { title: "Delete task", value: "delete" },
         ...prs.map((e, index) => ({
-          title: prs.length === 1 ? "Open the PR" : e.pr ? `Open PR #${e.pr}` : `Open PR ${index + 1}`,
+          title: prs.length === 1 ? "Open PR" : e.pr ? `Open PR #${e.pr}` : `Open PR ${index + 1}`,
           value: `pr:${e.url}`,
         })),
       ],
     })
     if (choice === "session") openSession(task.sessionID, "This task")
     else if (choice === "copy") {
-      if (host.navigation.copy(task.title)) host.toast(`Copied "${task.title}".`, "success")
-      else host.toast("Could not copy to the clipboard.", "warning")
+      if (host.navigation.copy(task.title)) host.toast(`Copied "${task.title}"`, "success")
+      else host.toast("Could not copy to the clipboard", "warning")
     } else if (choice === "delete") await deleteTask(task)
     else if (choice === "archive") {
       try {
         await api.archive({ id: task.id })
         setSelectedTask(undefined)
         load()
-        host.toast(`Archived "${task.title}".`, "success")
+        host.toast(`Archived "${task.title}"`, "success")
       } catch (error) {
         host.toast(`Could not archive: ${message(error)}`, "error")
       }
@@ -242,9 +248,9 @@ export function Board(props: { host: BoardHost }) {
     const choice = await host.dialogs.select<"browser" | "session" | "task">({
       title: `${entry.pr ? `#${entry.pr} ` : ""}${entry.title}`,
       options: [
-        { title: "Open the PR in the browser", value: "browser" },
-        { title: "Go to the session", value: "session", disabled: !entry.sessionID },
-        { title: "Reveal the task", value: "task", disabled: !owner },
+        { title: "Open PR in browser", value: "browser" },
+        { title: "Go to session", value: "session", disabled: !entry.sessionID },
+        { title: "Reveal task", value: "task", disabled: !owner },
       ],
     })
     if (choice === "browser") host.navigation.openUrl(entry.url)
@@ -258,7 +264,7 @@ export function Board(props: { host: BoardHost }) {
     return (
       <box flexDirection="column" flexShrink={0}>
         <box flexDirection="row" justifyContent="space-between" gap={2}>
-          <text flexGrow={1} flexShrink={1} wrapMode="word" paddingRight={2} fg={theme.text.base}>
+          <text attributes={TextAttributes.BOLD} flexGrow={1} flexShrink={1} wrapMode="word" paddingRight={2} fg={theme.text.base}>
             {props.q.question}
           </text>
           <text flexShrink={0} paddingLeft={1} paddingRight={1} fg={color("muted")}>
@@ -368,7 +374,7 @@ export function Board(props: { host: BoardHost }) {
             <box marginTop={1} flexShrink={0}>
               <text fg={theme.info}>{state().status === "error" ? "Failed:" : "The agent:"}</text>
             </box>
-            <Show when={state().status !== "waiting"} fallback={<text fg={color("muted")}>Waiting for the agent…</text>}>
+            <Show when={state().status !== "waiting"} fallback={<text fg={color("muted")}>Waiting for the agent</text>}>
               <Show
                 when={long()}
                 fallback={
@@ -397,7 +403,7 @@ export function Board(props: { host: BoardHost }) {
       .then((fresh) => {
         const reply = fresh.questions.find((x) => x.id === id)?.thread.filter((m) => m.role === "assistant").at(-1)?.text
         setState({ status: "done", reply: reply ?? "The agent sent no reply." })
-        if (closed) host.toast("The agent replied to your side question.", "success")
+        if (closed) host.toast("The agent replied to your side question", "success")
         load()
       })
       .catch((error) => {
@@ -433,7 +439,7 @@ export function Board(props: { host: BoardHost }) {
     for (;;) {
       const q = find()
       if (!q || q.status !== "pending") {
-        host.toast("That question is no longer waiting.", "warning")
+        host.toast("That question is no longer waiting", "warning")
         return
       }
       const choice = await new Promise<string | undefined>((resolve) => {
@@ -444,8 +450,8 @@ export function Board(props: { host: BoardHost }) {
             hint: option.description,
             recommended: option.recommended,
           })),
-          { label: "Write your own answer…", value: "custom", extra: true },
-          { label: "Ask the agent about this…", value: "btw", extra: true, hint: q.thinking ? "The agent is answering your last side question…" : undefined },
+          { label: "Write your own answer", value: "custom", extra: true },
+          { label: "Ask the agent about this", value: "btw", extra: true, hint: q.thinking ? "The agent is answering your last side question" : undefined },
         ]
         let done = false
         const finish = (value: string | undefined) => {
@@ -613,30 +619,32 @@ export function Board(props: { host: BoardHost }) {
   host.commands(() => [
     {
       id: "the-board.answer",
-      title: "Board: answer the oldest waiting question",
+      title: "Answer oldest question",
       palette: true,
       run: () => {
         const next = pending().toSorted((a, b) => a.askedAt - b.askedAt)[0]
         if (next) void answerQuestion(next.id)
-        else host.toast("No agent is waiting for you.")
+        else host.toast("No agent is waiting for you")
       },
     },
-    { id: "the-board.account", title: "Board: git account of this project", bind: "ctrl+a", palette: true, run: () => void accountsScreen.switchAccount(account()) },
-    { id: "the-board.tab.prs", title: "Board: PRs", bind: "1", run: () => void setTab("prs") },
-    { id: "the-board.tab.questions", title: "Board: Questions", bind: "2", run: () => void setTab("questions") },
-    { id: "the-board.tab.next", title: "Board: next tab", bind: "tab", run: flip },
-    { id: "the-board.tab.right", title: "Board: next tab (right)", bind: "right", hidden: true, run: flip },
-    { id: "the-board.tab.left", title: "Board: previous tab (left)", bind: "left", hidden: true, run: () => cycle(-1) },
-    { id: "the-board.tab.roadmap", title: "Board: Roadmap", bind: "3", run: () => void setTab("roadmap") },
-    { id: "the-board.tab.agents", title: "Board: Agents", bind: "4", run: () => void setTab("agents") },
-    { id: "the-board.agents.up", title: "Board: previous agent", bind: "up", hidden: true, enabled: onAgents, run: () => void moveAgent(-1) },
-    { id: "the-board.agents.down", title: "Board: next agent", bind: "down", hidden: true, enabled: onAgents, run: () => void moveAgent(1) },
-    { id: "the-board.agents.open", title: "Board: go to the selected agent", bind: "return", hidden: true, enabled: onAgents, run: () => void (agents()[agentIndex()] && openAgent(agents()[agentIndex()])) },
-    { id: "the-board.prs.up", title: "Board: previous PR", bind: "up", hidden: true, enabled: onPrs, run: () => void movePr(-1) },
-    { id: "the-board.prs.down", title: "Board: next PR", bind: "down", hidden: true, enabled: onPrs, run: () => void movePr(1) },
+    ...(host.projects ? [{ id: "the-board.project", title: "Switch project", bind: "ctrl+p", palette: true, run: () => void chooseProject() }] : []),
+    ...(host.signOut ? [{ id: "the-board.signout", title: "Sign out", bind: "ctrl+o", palette: true, run: () => host.signOut!() }] : []),
+    { id: "the-board.account", title: "Switch account", bind: "ctrl+a", palette: true, run: () => void accountsScreen.switchAccount(account()) },
+    { id: "the-board.tab.prs", title: "Show PRs", bind: "1", run: () => void setTab("prs") },
+    { id: "the-board.tab.questions", title: "Show questions", bind: "2", run: () => void setTab("questions") },
+    { id: "the-board.tab.next", title: "Next tab", bind: "tab", run: flip },
+    { id: "the-board.tab.right", title: "Next tab", bind: "right", hidden: true, run: flip },
+    { id: "the-board.tab.left", title: "Previous tab", bind: "left", hidden: true, run: () => cycle(-1) },
+    { id: "the-board.tab.roadmap", title: "Show roadmap", bind: "3", run: () => void setTab("roadmap") },
+    { id: "the-board.tab.agents", title: "Show agents", bind: "4", run: () => void setTab("agents") },
+    { id: "the-board.agents.up", title: "Previous agent", bind: "up", hidden: true, enabled: onAgents, run: () => void moveAgent(-1) },
+    { id: "the-board.agents.down", title: "Next agent", bind: "down", hidden: true, enabled: onAgents, run: () => void moveAgent(1) },
+    { id: "the-board.agents.open", title: "Go to selected agent", bind: "return", hidden: true, enabled: onAgents, run: () => void (agents()[agentIndex()] && openAgent(agents()[agentIndex()])) },
+    { id: "the-board.prs.up", title: "Previous PR", bind: "up", hidden: true, enabled: onPrs, run: () => void movePr(-1) },
+    { id: "the-board.prs.down", title: "Next PR", bind: "down", hidden: true, enabled: onPrs, run: () => void movePr(1) },
     {
       id: "the-board.prs.open",
-      title: "Board: open the selected PR",
+      title: "Open selected PR",
       bind: "return",
       hidden: true,
       enabled: onPrs,
@@ -645,11 +653,11 @@ export function Board(props: { host: BoardHost }) {
         if (entry) void pick(entry)
       },
     },
-    { id: "the-board.roadmap.up", title: "Board: previous task", bind: "up", hidden: true, enabled: onRoadmap, run: () => void moveRoadmap(-1) },
-    { id: "the-board.roadmap.down", title: "Board: next task", bind: "down", hidden: true, enabled: onRoadmap, run: () => void moveRoadmap(1) },
+    { id: "the-board.roadmap.up", title: "Previous task", bind: "up", hidden: true, enabled: onRoadmap, run: () => void moveRoadmap(-1) },
+    { id: "the-board.roadmap.down", title: "Next task", bind: "down", hidden: true, enabled: onRoadmap, run: () => void moveRoadmap(1) },
     {
       id: "the-board.roadmap.open",
-      title: "Board: open the selected task",
+      title: "Open selected task",
       bind: "return",
       hidden: true,
       enabled: onRoadmap,
@@ -658,11 +666,11 @@ export function Board(props: { host: BoardHost }) {
         if (row) void pickTask(row.task)
       },
     },
-    { id: "the-board.question.up", title: "Board: previous question", bind: "up", hidden: true, enabled: onQuestions, run: () => void moveSelection(-1) },
-    { id: "the-board.question.down", title: "Board: next question", bind: "down", hidden: true, enabled: onQuestions, run: () => void moveSelection(1) },
+    { id: "the-board.question.up", title: "Previous question", bind: "up", hidden: true, enabled: onQuestions, run: () => void moveSelection(-1) },
+    { id: "the-board.question.down", title: "Next question", bind: "down", hidden: true, enabled: onQuestions, run: () => void moveSelection(1) },
     {
       id: "the-board.question.open",
-      title: "Board: open the selected question",
+      title: "Open selected question",
       bind: "return",
       hidden: true,
       enabled: onQuestions,
@@ -671,7 +679,7 @@ export function Board(props: { host: BoardHost }) {
         if (target) void answerQuestion(target.id)
       },
     },
-    { id: "the-board.close", title: "Board: close", bind: "escape", run: close },
+    { id: "the-board.close", title: "Close board", bind: "escape", run: close },
   ])
   const groups = createMemo(() =>
     snapStates()
@@ -829,19 +837,128 @@ export function Board(props: { host: BoardHost }) {
   const counts = createMemo(() => snapshot().counts ?? countsOf({ entries: snapEntries(), questions: snapQuestions(), tasks: snapTasks(), agents: snapAgents() }))
   const badge = (id: Tab) => (id === "prs" ? counts().prs : id === "questions" ? counts().questions : id === "agents" ? counts().agents : counts().roadmap)
 
+  // The account this project signs in to its git host with: shown on the project bar, and switched with ctrl+a or by tapping it.
+  const account = () => snapshot().account ?? NO_ACCOUNT
+
   // The same tabs at every width, with the same padding: [  1 PRs (3)  ]. On a narrow screen they flow onto a second row as
   // whole tabs, so none is ever torn apart; the key hint, which would wrap, is left out.
-  // The account this project signs in to its git host with: shown on the tab row, and switched with ctrl+a or by tapping it.
-  const account = () => snapshot().account ?? NO_ACCOUNT
-  const accountText = () => {
-    const current = account()
-    if (current.state === "no-remote") return ""
-    if (current.state === "none") return "no account"
-    return current.login || "env token"
+  /**
+   * The project bar: the project the board shows and the git account it signs in with, at the right. Tapping the path (or ctrl+p) opens the
+   * project switcher, tapping the account (or ctrl+a) the account switcher. Only for a host that can switch project.
+   */
+  const ProjectBar = () => {
+    // A folder with no git remote has no account of its own; the entry stays, and opens the full list of accounts.
+    const accountLabel = () => projectAccountLabel({ directory: host.directory() ?? "", host: account().host, kind: account().kind, login: account().login, state: account().state }) ?? "no git remote"
+    // The account sits next to the project, on the left; the two actions (switch project, switch account) and sign-out are at the right.
+    // On a narrow screen the hints are left out.
+    const projectHint = () => (narrow() ? "" : "ctrl+p projects")
+    const accountHint = () => (narrow() ? "" : "ctrl+a account")
+    // The path keeps its end when it is longer than what the account, the hints and sign-out leave.
+    // On a narrow screen the account and sign-out take a second line, so the path keeps the whole first one.
+    const room = () =>
+      narrow()
+        ? Math.max(8, host.columns() - 4 - "Project: ".length)
+        : Math.max(
+            8,
+            host.columns() - 4 - "Project: ".length - 2 - 2 - projectHint().length - (accountLabel() ? "Account: ".length + accountLabel()!.length + 2 + accountHint().length : 0) - (host.signOut ? 16 : 0),
+          )
+    const switchAccount = (event: { stopPropagation(): void }) => {
+      event.stopPropagation()
+      void accountsScreen.switchAccount(account())
+    }
+    const Account = () => (
+      <Show when={accountLabel()}>
+        <box flexDirection="row" flexShrink={0} onMouseUp={switchAccount}>
+          <text fg={theme.text.muted} wrapMode="none">Account: </text>
+          <text fg={account().state === "none" ? color("warning") : theme.text.base} wrapMode="none">{accountLabel()}</text>
+        </box>
+      </Show>
+    )
+    const SignOut = () => (
+      <Show when={host.signOut}>
+        <box onMouseUp={(event: { stopPropagation(): void }) => {
+          event.stopPropagation()
+          host.signOut!()
+        }}>
+          <text fg={theme.text.muted} flexShrink={0}>{narrow() ? "  sign out" : "  ctrl+o sign out"}</text>
+        </box>
+      </Show>
+    )
+    return (
+      <box flexDirection={narrow() ? "column" : "row"} flexShrink={0} paddingLeft={1} paddingRight={1} border={["bottom"]} borderStyle="single" borderColor={theme.border} onMouseUp={() => void chooseProject()}>
+        <box flexDirection="row" flexShrink={0}>
+          <text fg={theme.text.muted} flexShrink={0}>Project: </text>
+          <text fg={theme.action} wrapMode="none" flexShrink={1}>{fitStart(host.directory() ?? "default", room())}</text>
+        </box>
+        <Show
+          when={!narrow()}
+          fallback={
+            <box flexDirection="row" flexShrink={0}>
+              <Account />
+              <SignOut />
+            </box>
+          }
+        >
+          <box flexDirection="row" flexShrink={0} marginLeft={2}>
+            <Account />
+          </box>
+          <box flexGrow={1} />
+          <text fg={color("muted")} wrapMode="none" flexShrink={0}>{projectHint()}</text>
+          <Show when={accountHint()}>
+            <box flexShrink={0} onMouseUp={switchAccount}>
+              <text fg={color("muted")} wrapMode="none">{"  " + accountHint()}</text>
+            </box>
+          </Show>
+          <SignOut />
+        </Show>
+      </box>
+    )
   }
+
+  /**
+   * The project switcher: every project with its account at the right, a search box, and the accounts screen on the footer. Picking one makes
+   * the host show it.
+   */
+  const chooseProject = async () => {
+    const projects = host.projects
+    if (!projects) return
+    let choices: ProjectChoice[]
+    try {
+      choices = await projects.list()
+    } catch (error) {
+      return host.toast(`Could not list projects: ${message(error)}`, "error")
+    }
+    if (choices.length === 0) return host.toast("The server lists no projects", "warning")
+    const current = host.directory()
+    // The account each project signs in to its host with. A server that cannot say leaves the rows as they were.
+    const asides = new Map<string, string | undefined>()
+    try {
+      const answer = await api.projectAccounts({ projects: choices.map((choice) => ({ id: choice.id ?? "", directory: choice.directory })) })
+      for (const row of answer.rows) asides.set(row.directory, projectAccountLabel(row))
+    } catch {}
+    const picked = await host.dialogs.select<string>({
+      title: "Switch project",
+      size: "large",
+      placeholder: "Search",
+      options: choices.map((choice) => ({
+        title: choice.name,
+        description: choice.directory,
+        descriptionIsLabel: true,
+        value: choice.directory,
+        current: choice.directory === current,
+        aside: asides.get(choice.directory),
+      })),
+      footer: [{ title: "accounts", bind: "ctrl+a", value: ACCOUNTS }],
+    })
+    if (picked === ACCOUNTS) return void accountsScreen.switchAccount(account())
+    if (!picked || picked === current) return
+    projects.select(picked)
+  }
+
+
   const Tabs = () => {
     return (
-      <box flexDirection="row" flexWrap={narrow() ? "wrap" : "no-wrap"} gap={narrow() ? 0 : 1} border={["bottom"]} borderStyle="single" borderColor={theme.border} flexShrink={0}>
+      <box flexDirection="row" flexWrap={narrow() ? "wrap" : "no-wrap"} gap={narrow() ? 0 : 1} paddingLeft={1} border={["bottom"]} borderStyle="single" borderColor={theme.border} flexShrink={0}>
         <For each={TABS}>
           {(item) => {
             const active = () => tab() === item.id
@@ -863,20 +980,10 @@ export function Board(props: { host: BoardHost }) {
         <Show when={!narrow()}>
           <box flexGrow={1} />
           <box flexDirection="row" gap={2} paddingRight={1}>
-            <Show when={accountText()}>
-              <box flexDirection="row" gap={1} onMouseUp={() => void accountsScreen.switchAccount(account())}>
-                <text fg={account().state === "none" ? color("warning") : theme.text.base} wrapMode="none">{accountText()}</text>
-                <text fg={color("muted")} wrapMode="none">ctrl+a</text>
-              </box>
-            </Show>
             <text fg={color("muted")}>tab switch · esc close</text>
           </box>
         </Show>
-        <Show when={narrow() && accountText()}>
-          <box flexDirection="row" gap={1} marginRight={1} onMouseUp={() => void accountsScreen.switchAccount(account())}>
-            <text fg={account().state === "none" ? color("warning") : theme.text.base} wrapMode="none">{accountText()}</text>
-          </box>
-        </Show>
+
       </box>
     )
   }
@@ -1138,6 +1245,9 @@ export function Board(props: { host: BoardHost }) {
 
   return (
     <box flexDirection="column" height="100%" padding={1}>
+      <Show when={host.projects}>
+        <ProjectBar />
+      </Show>
       <Tabs />
       <scrollbox ref={(el: any) => (mainScroll = el)} flexGrow={1} flexShrink={1} scrollbarOptions={scrollbar()}>
         <Show
