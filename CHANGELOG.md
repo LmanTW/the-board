@@ -10,6 +10,9 @@ First public release.
 - The web board follows the browser's light or dark setting, live: the board's colors, the page behind it, the scrollbars and
   the sign-in form all switch when the setting does, without a reload. The light palette keeps every text color at 4.5:1 or
   more against its page.
+- The project bar is part of the board in the TUI too: `Project: <path>  ctrl+p projects  Account: <login> ctrl+a account` (two lines on a phone).
+  The account selector moved there from the tab row. The TUI board keeps its own current project, so you can switch project whatever session
+  is shown, and `/board` on the home screen opens the board as a full-screen page (inside a session it is still the side panel).
 - Fixed: `pr_create` opened requests on a fork. Since the move off `gh` it read only the `origin` remote, which in a fork's clone is the fork,
   so the host answered 422 (the branch is not there). It now picks the repository from all remotes in `gh`'s order (`upstream`, `github`,
   `origin`, then the rest), names the head `owner:branch` when the branch is only on a fork, says which repository it chose, and takes an

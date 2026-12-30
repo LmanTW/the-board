@@ -147,6 +147,25 @@ export interface BoardNavigation {
   isShowingSession(sessionID: string): boolean
 }
 
+/** A project the board can show. */
+export interface ProjectChoice {
+  /** OpenCode's id for the project, the key its pinned accounts are kept under. */
+  id?: string
+  directory: string
+  name: string
+}
+
+/**
+ * Switching between projects. A host that has it gets a project bar on top of the board: the project's path, `ctrl+p` to switch, and
+ * the git account the project signs in with. The board shows one project at a time, chosen here and not by the session being viewed.
+ */
+export interface BoardProjects {
+  /** The projects to choose from, newest first. */
+  list(): Promise<ProjectChoice[]>
+  /** Shows another project: the host points the board's calls at it, and `directory()` changes. */
+  select(directory: string): void
+}
+
 export interface BoardHost {
   api: BoardApi
   theme: BoardTheme
@@ -157,6 +176,10 @@ export interface BoardHost {
   commands(factory: () => BoardCommand[]): void
   /** The directory the board shows, or undefined for the host's default. A change reloads the board. */
   directory(): string | undefined
+  /** Signs the user out. When given, the project bar shows a "sign out" link. */
+  signOut?: () => void
+  /** Present when the board can switch project. Left out, the board shows one fixed project and has no project bar. */
+  projects?: BoardProjects
   /** Terminal height in rows; the view sizes its dialogs from it. */
   rows(): number
   /** Width in columns of the area the board is drawn in, reactive. The view switches to its narrow layout below 70. */

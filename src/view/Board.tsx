@@ -4,6 +4,9 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from
 import { emptySnapshot, shareStructure, type Snapshot } from "../board.js"
 import { countsOf } from "../sync.js"
 import { createAccounts } from "./accounts.js"
+import { fitStart } from "./fit.js"
+import type { ProjectChoice } from "./host.js"
+import { projectAccountLabel } from "./project-accounts.js"
 import { NO_ACCOUNT } from "./project-accounts.js"
 import { buildRoadmap } from "../roadmap.js"
 import { isActive, lastSeen } from "../agents.js"
@@ -28,6 +31,9 @@ const age = (at: number) => {
 }
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
+
+/** What the project dialog resolves with when its Accounts action is picked. Not a path, so it cannot be a project. */
+const ACCOUNTS = "\0accounts"
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
@@ -621,6 +627,8 @@ export function Board(props: { host: BoardHost }) {
         else host.toast("No agent is waiting for you.")
       },
     },
+    ...(host.projects ? [{ id: "the-board.project", title: "Board: switch project", bind: "ctrl+p", palette: true, run: () => void chooseProject() }] : []),
+    ...(host.signOut ? [{ id: "the-board.signout", title: "Board: sign out", bind: "ctrl+o", palette: true, run: () => host.signOut!() }] : []),
     { id: "the-board.account", title: "Board: git account of this project", bind: "ctrl+a", palette: true, run: () => void accountsScreen.switchAccount(account()) },
     { id: "the-board.tab.prs", title: "Board: PRs", bind: "1", run: () => void setTab("prs") },
     { id: "the-board.tab.questions", title: "Board: Questions", bind: "2", run: () => void setTab("questions") },
@@ -829,16 +837,99 @@ export function Board(props: { host: BoardHost }) {
   const counts = createMemo(() => snapshot().counts ?? countsOf({ entries: snapEntries(), questions: snapQuestions(), tasks: snapTasks(), agents: snapAgents() }))
   const badge = (id: Tab) => (id === "prs" ? counts().prs : id === "questions" ? counts().questions : id === "agents" ? counts().agents : counts().roadmap)
 
+  // The account this project signs in to its git host with: shown on the project bar, and switched with ctrl+a or by tapping it.
+  const account = () => snapshot().account ?? NO_ACCOUNT
+
   // The same tabs at every width, with the same padding: [  1 PRs (3)  ]. On a narrow screen they flow onto a second row as
   // whole tabs, so none is ever torn apart; the key hint, which would wrap, is left out.
-  // The account this project signs in to its git host with: shown on the tab row, and switched with ctrl+a or by tapping it.
-  const account = () => snapshot().account ?? NO_ACCOUNT
-  const accountText = () => {
-    const current = account()
-    if (current.state === "no-remote") return ""
-    if (current.state === "none") return "no account"
-    return current.login || "env token"
+  /**
+   * The project bar: the project the board shows and the git account it signs in with, at the right. Tapping the path (or ctrl+p) opens the
+   * project switcher, tapping the account (or ctrl+a) the account switcher. Only for a host that can switch project.
+   */
+  const ProjectBar = () => {
+    const accountLabel = () => projectAccountLabel({ directory: host.directory() ?? "", host: account().host, kind: account().kind, login: account().login, state: account().state })
+    const accountHint = () => (narrow() ? "" : " ctrl+a account")
+    const switchHint = () => (narrow() ? "" : "ctrl+p projects  ")
+    // The path keeps its end when it is longer than what the label, the account and the hints leave.
+    // On a narrow screen the account and sign-out take a second line, so the path keeps the whole first one.
+    const room = () =>
+      narrow()
+        ? Math.max(8, host.columns() - 4 - "Project: ".length)
+        : Math.max(8, host.columns() - 4 - "Project: ".length - switchHint().length - (accountLabel() ? "Account: ".length + accountLabel()!.length + accountHint().length + 2 : 0) - (host.signOut ? 16 : 0))
+    return (
+      <box flexDirection={narrow() ? "column" : "row"} flexShrink={0} paddingLeft={1} paddingRight={1} border={["bottom"]} borderStyle="single" borderColor={theme.border} onMouseUp={() => void chooseProject()}>
+        <box flexDirection="row" flexShrink={0}>
+          <text fg={theme.text.muted} flexShrink={0}>Project: </text>
+          <text fg={theme.action} wrapMode="none" flexShrink={1}>{fitStart(host.directory() ?? "default", room())}</text>
+        </box>
+        <Show when={!narrow()}>
+          <box flexGrow={1} />
+          <text fg={theme.text.muted} flexShrink={0}>{switchHint()}</text>
+        </Show>
+        <box flexDirection="row" flexShrink={0}>
+        <Show when={accountLabel()}>
+          <box flexDirection="row" flexShrink={0} onMouseUp={(event: { stopPropagation(): void }) => {
+            event.stopPropagation()
+            void accountsScreen.switchAccount(account())
+          }}>
+            <text fg={theme.text.muted} wrapMode="none">Account: </text>
+            <text fg={account().state === "none" ? color("warning") : theme.text.base} wrapMode="none">{accountLabel()}</text>
+            <text fg={color("muted")} wrapMode="none">{accountHint()}</text>
+          </box>
+        </Show>
+        <Show when={host.signOut}>
+          <box onMouseUp={(event: { stopPropagation(): void }) => {
+            event.stopPropagation()
+            host.signOut!()
+          }}>
+            <text fg={theme.text.muted} flexShrink={0}>{narrow() ? "  sign out" : "  ctrl+o sign out"}</text>
+          </box>
+        </Show>
+        </box>
+      </box>
+    )
   }
+
+  /**
+   * The project switcher: every project with its account at the right, a search box, and the accounts screen on the footer. Picking one makes
+   * the host show it.
+   */
+  const chooseProject = async () => {
+    const projects = host.projects
+    if (!projects) return
+    let choices: ProjectChoice[]
+    try {
+      choices = await projects.list()
+    } catch (error) {
+      return host.toast(`Could not list projects: ${message(error)}`, "error")
+    }
+    if (choices.length === 0) return host.toast("The server lists no projects.", "warning")
+    const current = host.directory()
+    // The account each project signs in to its host with. A server that cannot say leaves the rows as they were.
+    const asides = new Map<string, string | undefined>()
+    try {
+      const answer = await api.projectAccounts({ projects: choices.map((choice) => ({ id: choice.id ?? "", directory: choice.directory })) })
+      for (const row of answer.rows) asides.set(row.directory, projectAccountLabel(row))
+    } catch {}
+    const picked = await host.dialogs.select<string>({
+      title: "Switch project",
+      size: "large",
+      placeholder: "Search",
+      options: choices.map((choice) => ({
+        title: choice.name,
+        description: choice.directory,
+        descriptionIsLabel: true,
+        value: choice.directory,
+        current: choice.directory === current,
+        aside: asides.get(choice.directory),
+      })),
+      footer: [{ title: "Accounts", bind: "ctrl+a", value: ACCOUNTS }],
+    })
+    if (picked === ACCOUNTS) return void accountsScreen.switchAccount(account())
+    if (!picked || picked === current) return
+    projects.select(picked)
+  }
+
   const Tabs = () => {
     return (
       <box flexDirection="row" flexWrap={narrow() ? "wrap" : "no-wrap"} gap={narrow() ? 0 : 1} border={["bottom"]} borderStyle="single" borderColor={theme.border} flexShrink={0}>
@@ -863,20 +954,10 @@ export function Board(props: { host: BoardHost }) {
         <Show when={!narrow()}>
           <box flexGrow={1} />
           <box flexDirection="row" gap={2} paddingRight={1}>
-            <Show when={accountText()}>
-              <box flexDirection="row" gap={1} onMouseUp={() => void accountsScreen.switchAccount(account())}>
-                <text fg={account().state === "none" ? color("warning") : theme.text.base} wrapMode="none">{accountText()}</text>
-                <text fg={color("muted")} wrapMode="none">ctrl+a</text>
-              </box>
-            </Show>
             <text fg={color("muted")}>tab switch · esc close</text>
           </box>
         </Show>
-        <Show when={narrow() && accountText()}>
-          <box flexDirection="row" gap={1} marginRight={1} onMouseUp={() => void accountsScreen.switchAccount(account())}>
-            <text fg={account().state === "none" ? color("warning") : theme.text.base} wrapMode="none">{accountText()}</text>
-          </box>
-        </Show>
+
       </box>
     )
   }
@@ -1138,6 +1219,9 @@ export function Board(props: { host: BoardHost }) {
 
   return (
     <box flexDirection="column" height="100%" padding={1}>
+      <Show when={host.projects}>
+        <ProjectBar />
+      </Show>
       <Tabs />
       <scrollbox ref={(el: any) => (mainScroll = el)} flexGrow={1} flexShrink={1} scrollbarOptions={scrollbar()}>
         <Show

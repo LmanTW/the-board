@@ -5,7 +5,8 @@ import { spawn } from "node:child_process"
 import { onCleanup, onMount } from "solid-js"
 import type { Snapshot } from "./board.js"
 import { TheBoard } from "./rpc.js"
-import type { BoardApi, BoardCommand, BoardHost, BoardTheme, SelectFooter, SelectOption, ToastVariant } from "./view/host.js"
+import type { BoardApi, BoardCommand, BoardHost, BoardTheme, ProjectChoice, SelectFooter, SelectOption, ToastVariant } from "./view/host.js"
+import { chooseProject, projectDirectory } from "./view/project-state.js"
 import { trackSize } from "./view/size.js"
 
 /** What the TUI plugin runtime hands to a plugin (the argument of `setup` and the result of `usePlugin()`). */
@@ -26,12 +27,17 @@ export function boardTheme(context: Context): BoardTheme {
   }
 }
 
-/** The board's RPC, aimed at the directory of the session the panel is open in. */
+/** The folder the board was opened from: the session's, or where OpenCode was started when there is no session (the home screen). */
+const openedFrom = (context: Context, sessionID: () => string) => {
+  const session = sessionID() ? (context.data.session.get(sessionID()) as { location?: { directory?: string } } | undefined) : undefined
+  return session?.location?.directory ?? (context.location ?? context.data.location.default())?.directory
+}
+
+/** The board's RPC, aimed at the project the board shows: the one chosen on its project bar, else the folder it was opened from. */
 export function boardApi(context: Context, sessionID: () => string): BoardApi {
   const raw = context.client.rpc(TheBoard)
   const where = () => {
-    const session = context.data.session.get(sessionID()) as { location?: { directory?: string } } | undefined
-    const directory = session?.location?.directory
+    const directory = projectDirectory(openedFrom(context, sessionID))
     return { location: directory ? { directory } : (context.location ?? context.data.location.default()) }
   }
   return {
@@ -174,6 +180,9 @@ export function createTuiHost(context: Context, sessionID: () => string): BoardH
       close() {
         panelState.keepOpen = false
         context.ui.panel.close()
+        // On the home page there is no panel: closing the board leaves the page.
+        const here = context.ui.router.current() as { type?: string; name?: string } | undefined
+        if (here?.type === "plugin" && here.name === "the-board") context.ui.router.navigate({ type: "home" })
       },
       isShowingSession(target) {
         const here = context.ui.router.current() as { type?: string; sessionID?: string } | undefined
@@ -190,9 +199,19 @@ export function createTuiHost(context: Context, sessionID: () => string): BoardH
         context.keymap.layer(() => ({ mode: "global", priority: 100, commands: factory().filter((command) => command.dialog).map(toKeymapCommand) }))
       })
     },
-    directory: () => {
-      const session = context.data.session.get(sessionID()) as { location?: { directory?: string } } | undefined
-      return session?.location?.directory ?? (context.location ?? context.data.location.default())?.directory
+    directory: () => projectDirectory(openedFrom(context, sessionID)),
+    // The projects OpenCode knows, newest first, and switching to one whatever session is shown.
+    projects: {
+      async list() {
+        await context.data.project.sync().catch(() => undefined)
+        const seen = new Map<string, ProjectChoice>()
+        for (const project of context.data.project.list().toSorted((a, b) => (b.time?.active ?? 0) - (a.time?.active ?? 0))) {
+          if (!project.canonical || seen.has(project.canonical)) continue
+          seen.set(project.canonical, { id: project.id, directory: project.canonical, name: project.canonical.split("/").filter(Boolean).at(-1) ?? "/" })
+        }
+        return [...seen.values()]
+      },
+      select: (directory) => chooseProject(directory),
     },
     rows: () => sized.size().height,
     // The whole terminal, as the board always laid itself out in the TUI. The side panel is narrower, and could use the narrow layout.
