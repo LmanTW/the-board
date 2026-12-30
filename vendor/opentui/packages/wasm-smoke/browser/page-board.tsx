@@ -6,6 +6,7 @@ import { fontSizeFor, isTouchDevice, keepKeyboardDown } from "./touch.ts"
 import { followScheme, hexOf, palettes, type Scheme } from "../../../../../src/web/theme.ts"
 import { trackVisibility } from "../../../../../src/web/visibility.ts"
 import { patchCellGlyphs } from "./cell-glyphs.ts"
+import { hideCursor } from "./hide-cursor.ts"
 import { alignRenderer, keepCanvasSizeExact } from "./pixel-grid.ts"
 import { createGhosttyStreams } from "./ghostty-streams.ts"
 import { forwardMouse } from "./ghostty-mouse.ts"
@@ -51,6 +52,8 @@ try {
   // ghostty-web paints each cell as text, so "█" and the line characters stop short of the cell edges: a scrollbar
   // thumb shows seams and rules look dashed. Draw them as exact rectangles instead (browser/cell-glyphs.ts).
   patchCellGlyphs((terminal as any).renderer)
+  // OpenCode's TUI shows no cursor over a dialog's search box; ghostty-web would draw a block over its first letter (browser/hide-cursor.ts).
+  hideCursor((terminal as any).renderer)
   // Cells that are a whole number of device pixels, so rows never blend into each other at 1.25x or 1.5x, and the
   // grid follows browser zoom or a move to another screen (browser/pixel-grid.ts).
   // Cells exactly as wide as a character of the board's font, at every display scale (see planCell in pixel-grid.ts).
