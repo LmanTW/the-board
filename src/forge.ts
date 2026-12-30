@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process"
 import { AccountStore } from "./forge/accounts.js"
 import { createForgeApi, NotSignedInError, type ForgeApi, type Kind } from "./forge/http.js"
+import { chooseTarget } from "./forge/target.js"
 import * as github from "./github.js"
 import * as gitlab from "./gitlab.js"
 import type { PrInfo, PrRef } from "./github.js"
@@ -134,17 +135,39 @@ export const gitOrigin = (cwd: string) => git(cwd, ["remote", "get-url", "origin
 const git = (cwd: string, args: string[]) =>
   new Promise<string | undefined>((resolve) => execFile("git", args, { cwd, timeout: 10_000 }, (error, stdout) => resolve(error ? undefined : stdout.toString().trim() || undefined)))
 
+/** Every remote of a folder with its url. */
+async function remotesOf(cwd: string): Promise<Record<string, string>> {
+  const names = ((await git(cwd, ["remote"])) ?? "").split("\n").map((n) => n.trim()).filter(Boolean)
+  const found: Record<string, string> = {}
+  for (const name of names) {
+    const url = await git(cwd, ["remote", "get-url", name])
+    if (url) found[name] = url
+  }
+  return found
+}
+
+/** The result of opening a request: its address, and what the board chose that the caller should know. */
+export type Opened = { url: string; notes: string[] }
+
 export async function createPr(
   context: Context,
-  input: { title: string; body: string; base?: string; head?: string; draft?: boolean },
+  input: { title: string; body: string; base?: string; head?: string; draft?: boolean; repo?: string },
   cwd: string,
   gitlabHosts: string[] = [],
-) {
-  const remote = (await git(cwd, ["remote", "get-url", "origin"])) ?? ""
-  const where = github.remotePath(remote)
-  if (!where) throw new Error(`Could not read the repository from this folder's git remote ("origin"${remote ? `: ${remote}` : " is not set"}). Open the pull request from a clone with an origin remote.`)
-  const kind = forgeOf(where.host, gitlabHosts)
-  const branch = await git(cwd, ["branch", "--show-current"])
-  const api = apiFor(context, kind, where.host)
-  return kind === "gitlab" ? gitlab.createMr(input, { path: where.path, branch }, api) : github.createPr(input, { path: where.path, branch }, api)
+): Promise<Opened> {
+  const remotes = await remotesOf(cwd)
+  // The head is the branch asked for, else the one the folder is on. "owner:branch" names a branch of a fork and is passed through.
+  const asked = input.head?.trim()
+  const branch = asked || (await git(cwd, ["branch", "--show-current"]))
+  const plain = branch && !branch.includes(":") ? branch : undefined
+  const tracking = plain ? await git(cwd, ["config", `branch.${plain}.remote`]) : undefined
+  const pushedTo: string[] = []
+  if (plain) for (const name of Object.keys(remotes)) if (await git(cwd, ["rev-parse", "--verify", "--quiet", `refs/remotes/${name}/${plain}`])) pushedTo.push(name)
+  const chosen = chooseTarget({ remotes, branch: plain, tracking, pushedTo, repo: input.repo })
+  const kind = forgeOf(chosen.target.host, gitlabHosts)
+  const api = apiFor(context, kind, chosen.target.host)
+  const head = branch?.includes(":") ? branch : chosen.head?.owner ? `${chosen.head.owner}:${chosen.head.branch}` : chosen.head?.branch
+  const where = { path: chosen.target.path, branch: head }
+  const url = kind === "gitlab" ? await gitlab.createMr({ ...input, head: undefined }, { path: where.path, branch: chosen.head?.branch }, api) : await github.createPr({ ...input, head: undefined }, where, api)
+  return { url, notes: chosen.notes }
 }

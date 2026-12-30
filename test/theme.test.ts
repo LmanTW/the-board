@@ -51,8 +51,8 @@ describe("the palettes", () => {
     expect(Object.keys(palettes.light.scrollbar!)).toEqual(Object.keys(palettes.dark.scrollbar!))
   })
   test("hexOf writes a color as #rrggbb", () => {
-    expect(hexOf(RGBA.fromHex("#fab283"))).toBe("#fab283")
-    expect(hexOf(palettes.dark.background)).toBe("#0a0a0a")
+    expect(hexOf(RGBA.fromHex("#7699fe"))).toBe("#7699fe")
+    expect(hexOf(palettes.dark.background)).toBe("#080808")
   })
 })
 
@@ -122,13 +122,13 @@ describe("the page", () => {
   test("the browser draws the first frame in its own scheme, and the page's colors come from variables", () => {
     expect(page).toContain('<meta name="color-scheme" content="dark light">')
     expect(page).toContain(PAGE_CSS)
-    expect(page).not.toContain("background:#0a0a0a;overflow")
+    expect(page).not.toContain("background:#080808;overflow")
     expect(page).toContain("var(--board-muted)")
   })
   test("light variables apply for the browser's preference, and data-scheme overrides it either way", () => {
     expect(PAGE_CSS).toContain("@media (prefers-color-scheme:light)")
     expect(PAGE_CSS).toContain(":root[data-scheme=dark]")
     expect(PAGE_CSS).toContain(":root[data-scheme=light]")
-    expect(PAGE_CSS).toContain("#fafafa")
+    expect(PAGE_CSS).toContain("#ffffff")
   })
 })

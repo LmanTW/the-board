@@ -9,39 +9,44 @@ const rgb = (hex: string) => RGBA.fromHex(hex)
 const transparent = RGBA.fromInts(0, 0, 0, 0)
 
 /**
- * OpenCode's default theme ("opencode", dark), resolved from packages/tui/src/theme/assets/v2/opencode.json of v2.3.2, so the
- * page looks like the TUI. In that theme a selected board row only changes its text color and keeps a transparent
+ * OpenCode's default theme ("opencode") as the installed OpenCode (v2.4.3) ships it, resolved by hand: the dark values are the
+ * ones the real TUI draws with (checked against a truecolor capture of the board panel: text #ffffff, page #080808, panel
+ * #141414, focused row #23344b). In that theme a selected board row only changes its text color and keeps a transparent
  * background, and the plain "action" text is the base text color.
  */
 const dark: Palette = {
-  text: { base: rgb("#eeeeee"), muted: rgb("#808080") },
-  selected: { text: rgb("#fab283"), background: transparent },
-  background: rgb("#0a0a0a"),
-  raised: { base: rgb("#141414"), high: rgb("#1e1e1e") },
-  focused: { text: rgb("#0a0a0a"), background: rgb("#fab283") },
-  action: rgb("#eeeeee"),
-  info: rgb("#56b6c2"),
-  success: rgb("#7fd88f"),
+  text: { base: rgb("#ffffff"), muted: rgb("#808080") },
+  selected: { text: rgb("#7699fe"), background: transparent },
+  background: rgb("#080808"),
+  raised: { base: rgb("#141414"), high: rgb("#202020") },
+  focused: { text: rgb("#ffffff"), background: rgb("#23344b") },
+  action: rgb("#ffffff"),
+  info: rgb("#7699fe"),
+  success: rgb("#9ee77a"),
   warning: rgb("#f5a742"),
-  error: rgb("#e06c75"),
+  error: rgb("#ef6c6c"),
   border: rgb("#484848"),
-  scrollbar: { track: rgb("#252527"), thumb: rgb("#9a9ea3") },
+  scrollbar: { track: rgb("#202020"), thumb: rgb("#606060") },
 }
 
-/** The same roles on a light page. Every colored text keeps at least 4.5:1 against the background, as the dark ones do. */
+/**
+ * The same roles on a light page. The page, the panels, the text and the border are the theme's own light values. Its light
+ * accents (green #62ec62, blue #6c8ffe) are 1.8:1 and 3:1 on white, so the colored texts keep darker shades of the same hues
+ * (at least 4.5:1, as the dark ones have).
+ */
 const light: Palette = {
-  text: { base: rgb("#1a1a1a"), muted: rgb("#6b6b6b") },
-  selected: { text: rgb("#b45309"), background: transparent },
-  background: rgb("#fafafa"),
-  raised: { base: rgb("#ffffff"), high: rgb("#f0f0f0") },
-  focused: { text: rgb("#ffffff"), background: rgb("#b45309") },
-  action: rgb("#1a1a1a"),
-  info: rgb("#0e7490"),
+  text: { base: rgb("#101010"), muted: rgb("#6b6b6b") },
+  selected: { text: rgb("#3b5fd6"), background: transparent },
+  background: rgb("#ffffff"),
+  raised: { base: rgb("#f2f2f2"), high: rgb("#eeeeee") },
+  focused: { text: rgb("#101010"), background: rgb("#d3ddf8") },
+  action: rgb("#101010"),
+  info: rgb("#3b5fd6"),
   success: rgb("#2f7d32"),
   warning: rgb("#a16207"),
   error: rgb("#c62828"),
-  border: rgb("#b0b0b0"),
-  scrollbar: { track: rgb("#e4e4e4"), thumb: rgb("#8a8a8a") },
+  border: rgb("#b8b8b8"),
+  scrollbar: { track: rgb("#e6e6e6"), thumb: rgb("#a0a0a0") },
 }
 
 export const palettes: Record<Scheme, Palette> = { dark, light }

@@ -7,6 +7,10 @@ First public release.
 - The web board follows the browser's light or dark setting, live: the board's colors, the page behind it, the scrollbars and
   the sign-in form all switch when the setting does, without a reload. The light palette keeps every text color at 4.5:1 or
   more against its page.
+- Fixed: `pr_create` opened requests on a fork. Since the move off `gh` it read only the `origin` remote, which in a fork's clone is the fork,
+  so the host answered 422 (the branch is not there). It now picks the repository from all remotes in `gh`'s order (`upstream`, `github`,
+  `origin`, then the rest), names the head `owner:branch` when the branch is only on a fork, says which repository it chose, and takes an
+  optional `repo` ("owner/name") to override.
 - Git hosts are used through their APIs, not the `gh` and `glab` CLIs, which are no longer needed. The board has a list of git
   accounts that a person manages on the board itself (press `ctrl+a`, in the terminal panel and on the web page): add one for GitHub
   or GitLab (`github.com`, GitHub Enterprise or a self-hosted GitLab) by pasting a token into a masked field or importing the

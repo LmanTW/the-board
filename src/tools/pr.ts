@@ -30,7 +30,8 @@ export function registerPrTools(editor: Editor, { ctx, tasks, sessionInfo, optio
         body: { type: "string", description: "PR description. Markdown allowed." },
         task: { type: "string", description: "Id of the task this PR belongs to." },
         base: { type: "string", description: "Base branch. Defaults to the repository's default branch." },
-        head: { type: "string", description: "Head branch. Defaults to the current branch." },
+        head: { type: "string", description: "Head branch. Defaults to the current branch. For a branch of a fork write owner:branch." },
+        repo: { type: "string", description: "The repository to open it on, as owner/name, when the one the git remotes suggest is not the one you want. By default the board uses the remote named upstream, else github, else origin, as gh did, so a fork's clone opens requests on the repository it was forked from." },
         draft: { type: "boolean", description: "Open it as a draft. Default false." },
         note: {
           type: "string",
@@ -41,14 +42,14 @@ export function registerPrTools(editor: Editor, { ctx, tasks, sessionInfo, optio
       additionalProperties: false,
     },
     execute: async (input, context) => {
-      const args = input as { title: string; body: string; task: string; base?: string; head?: string; draft?: boolean; note: string }
+      const args = input as { title: string; body: string; task: string; base?: string; head?: string; repo?: string; draft?: boolean; note: string }
       const taskId = normalizeTaskId(args.task)
       if (!(await tasks.get(taskId))) throw new Error(`unknown task "${taskId}": create it with task_update first, then call pr_create again.`)
       const session = await sessionInfo(context.sessionID)
-      const url = await createPr(forge, args, session?.directory ?? ctx.location.directory, options.gitlabHosts)
+      const { url, notes: chosen } = await createPr(forge, args, session?.directory ?? ctx.location.directory, options.gitlabHosts)
       const opened = await syncPr(url, context.sessionID, { task: taskId, note: args.note })
       const { info, state } = opened
-      const lines = [`Opened ${describe(info, state)}`, ""]
+      const lines = [`Opened ${describe(info, state)}`, ...chosen, ""]
       if (opened.auto) lines.push(opened.auto, "")
       if (asksForReview) {
         try {
