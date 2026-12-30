@@ -629,7 +629,7 @@ export function Board(props: { host: BoardHost }) {
     },
     ...(host.projects ? [{ id: "the-board.project", title: "Board: switch project", bind: "ctrl+p", palette: true, run: () => void chooseProject() }] : []),
     ...(host.signOut ? [{ id: "the-board.signout", title: "Board: sign out", bind: "ctrl+o", palette: true, run: () => host.signOut!() }] : []),
-    { id: "the-board.account", title: "Board: git account of this project", bind: "ctrl+a", palette: true, run: () => void accountsScreen.switchAccount(account()) },
+    { id: "the-board.account", title: "Board: git account", bind: "ctrl+a", palette: true, run: () => void accountsScreen.switchAccount(account()) },
     { id: "the-board.tab.prs", title: "Board: PRs", bind: "1", run: () => void setTab("prs") },
     { id: "the-board.tab.questions", title: "Board: Questions", bind: "2", run: () => void setTab("questions") },
     { id: "the-board.tab.next", title: "Board: next tab", bind: "tab", run: flip },
@@ -847,45 +847,70 @@ export function Board(props: { host: BoardHost }) {
    * project switcher, tapping the account (or ctrl+a) the account switcher. Only for a host that can switch project.
    */
   const ProjectBar = () => {
-    const accountLabel = () => projectAccountLabel({ directory: host.directory() ?? "", host: account().host, kind: account().kind, login: account().login, state: account().state })
-    const accountHint = () => (narrow() ? "" : " ctrl+a account")
-    const switchHint = () => (narrow() ? "" : "ctrl+p projects  ")
-    // The path keeps its end when it is longer than what the label, the account and the hints leave.
+    // A folder with no git remote has no account of its own; the entry stays, and opens the full list of accounts.
+    const accountLabel = () => projectAccountLabel({ directory: host.directory() ?? "", host: account().host, kind: account().kind, login: account().login, state: account().state }) ?? "no git remote"
+    // The account sits next to the project, on the left; the two actions (switch project, switch account) and sign-out are at the right.
+    // On a narrow screen the hints are left out.
+    const projectHint = () => (narrow() ? "" : "ctrl+p projects")
+    const accountHint = () => (narrow() ? "" : "ctrl+a account")
+    // The path keeps its end when it is longer than what the account, the hints and sign-out leave.
     // On a narrow screen the account and sign-out take a second line, so the path keeps the whole first one.
     const room = () =>
       narrow()
         ? Math.max(8, host.columns() - 4 - "Project: ".length)
-        : Math.max(8, host.columns() - 4 - "Project: ".length - switchHint().length - (accountLabel() ? "Account: ".length + accountLabel()!.length + accountHint().length + 2 : 0) - (host.signOut ? 16 : 0))
+        : Math.max(
+            8,
+            host.columns() - 4 - "Project: ".length - 2 - 2 - projectHint().length - (accountLabel() ? "Account: ".length + accountLabel()!.length + 2 + accountHint().length : 0) - (host.signOut ? 16 : 0),
+          )
+    const switchAccount = (event: { stopPropagation(): void }) => {
+      event.stopPropagation()
+      void accountsScreen.switchAccount(account())
+    }
+    const Account = () => (
+      <Show when={accountLabel()}>
+        <box flexDirection="row" flexShrink={0} onMouseUp={switchAccount}>
+          <text fg={theme.text.muted} wrapMode="none">Account: </text>
+          <text fg={account().state === "none" ? color("warning") : theme.text.base} wrapMode="none">{accountLabel()}</text>
+        </box>
+      </Show>
+    )
+    const SignOut = () => (
+      <Show when={host.signOut}>
+        <box onMouseUp={(event: { stopPropagation(): void }) => {
+          event.stopPropagation()
+          host.signOut!()
+        }}>
+          <text fg={theme.text.muted} flexShrink={0}>{narrow() ? "  sign out" : "  ctrl+o sign out"}</text>
+        </box>
+      </Show>
+    )
     return (
       <box flexDirection={narrow() ? "column" : "row"} flexShrink={0} paddingLeft={1} paddingRight={1} border={["bottom"]} borderStyle="single" borderColor={theme.border} onMouseUp={() => void chooseProject()}>
         <box flexDirection="row" flexShrink={0}>
           <text fg={theme.text.muted} flexShrink={0}>Project: </text>
           <text fg={theme.action} wrapMode="none" flexShrink={1}>{fitStart(host.directory() ?? "default", room())}</text>
         </box>
-        <Show when={!narrow()}>
+        <Show
+          when={!narrow()}
+          fallback={
+            <box flexDirection="row" flexShrink={0}>
+              <Account />
+              <SignOut />
+            </box>
+          }
+        >
+          <box flexDirection="row" flexShrink={0} marginLeft={2}>
+            <Account />
+          </box>
           <box flexGrow={1} />
-          <text fg={theme.text.muted} flexShrink={0}>{switchHint()}</text>
+          <text fg={color("muted")} wrapMode="none" flexShrink={0}>{projectHint()}</text>
+          <Show when={accountHint()}>
+            <box flexShrink={0} onMouseUp={switchAccount}>
+              <text fg={color("muted")} wrapMode="none">{"  " + accountHint()}</text>
+            </box>
+          </Show>
+          <SignOut />
         </Show>
-        <box flexDirection="row" flexShrink={0}>
-        <Show when={accountLabel()}>
-          <box flexDirection="row" flexShrink={0} onMouseUp={(event: { stopPropagation(): void }) => {
-            event.stopPropagation()
-            void accountsScreen.switchAccount(account())
-          }}>
-            <text fg={theme.text.muted} wrapMode="none">Account: </text>
-            <text fg={account().state === "none" ? color("warning") : theme.text.base} wrapMode="none">{accountLabel()}</text>
-            <text fg={color("muted")} wrapMode="none">{accountHint()}</text>
-          </box>
-        </Show>
-        <Show when={host.signOut}>
-          <box onMouseUp={(event: { stopPropagation(): void }) => {
-            event.stopPropagation()
-            host.signOut!()
-          }}>
-            <text fg={theme.text.muted} flexShrink={0}>{narrow() ? "  sign out" : "  ctrl+o sign out"}</text>
-          </box>
-        </Show>
-        </box>
       </box>
     )
   }
@@ -930,9 +955,10 @@ export function Board(props: { host: BoardHost }) {
     projects.select(picked)
   }
 
+
   const Tabs = () => {
     return (
-      <box flexDirection="row" flexWrap={narrow() ? "wrap" : "no-wrap"} gap={narrow() ? 0 : 1} border={["bottom"]} borderStyle="single" borderColor={theme.border} flexShrink={0}>
+      <box flexDirection="row" flexWrap={narrow() ? "wrap" : "no-wrap"} gap={narrow() ? 0 : 1} paddingLeft={1} border={["bottom"]} borderStyle="single" borderColor={theme.border} flexShrink={0}>
         <For each={TABS}>
           {(item) => {
             const active = () => tab() === item.id

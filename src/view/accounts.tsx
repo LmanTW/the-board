@@ -296,13 +296,11 @@ export function createAccounts(input: { host: BoardHost; resetKeys: () => void }
   /**
    * Switches the account this project signs in with on its host. The accounts on that host are listed with the one in use marked;
    * picking one pins it to this project, "Host default" lets the project follow the host's default again, and the last row goes on
-   * to the full list (add, remove, replace a token).
+   * to the full list (add, remove, replace a token). A folder with no git remote has no host to pick for, so it opens the full list:
+   * the accounts belong to the user, not to the folder, and are managed from anywhere.
    */
   const switchAccount = async (current: ProjectAccount) => {
-    if (current.state === "no-remote" || !current.host) {
-      toast("This folder has no git remote, so there is nothing to sign in to.", "info")
-      return
-    }
+    if (current.state === "no-remote" || !current.host) return open()
     const used = usedHere(current.choices)
     const pinned = current.choices.some((a) => a.pinned)
     const picked = await host.dialogs.select<string>({
