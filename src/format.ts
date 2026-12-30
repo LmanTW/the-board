@@ -1,3 +1,4 @@
+import { describeAdvice } from "./advice.js"
 import type { JobResult } from "./queue.js"
 
 export function fence(content: string, lang = "") {
@@ -30,15 +31,16 @@ function describeResult(r: JobResult) {
           : `It is not a ${r.weight} command. Run it again with a heavier weight.`,
       ]
     : []
+  const advice = describeAdvice(r.advice, r.weight, r.budgetMb)
   const stats = `${status} after ${Math.round(r.ranMs / 1000)}s (queued ${Math.round(r.waitedMs / 1000)}s, peak ${r.peakMb} MB)${r.restored ? ", survived a server restart" : ""}`
-  return { tier, stats }
+  return { tier, stats, advice }
 }
 
 export function formatWake(
   job: { id: string; description: string; command: string },
   r: JobResult,
 ) {
-  const { tier, stats } = describeResult(r)
+  const { tier, stats, advice } = describeResult(r)
   return [
     "# Queued Command Result",
     `Your run_queued command "${job.description}" (${job.id}) has finished.`,
@@ -46,6 +48,7 @@ export function formatWake(
     "## Status",
     ...tier.map((line) => `> ${line}`),
     stats,
+    ...(advice.length ? ["## Weight For Next Time", ...advice] : []),
     `Full log: \`${r.logFile}\``,
     "## Command Output",
     fence(r.tail),

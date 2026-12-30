@@ -26,6 +26,7 @@ export function registerQueueTools(editor: Editor, { ctx, queue, projectID, envF
       "Light commands run beside a heavy one and start ahead of a heavy one that is waiting for room, so a small command is never held up by a big one; two heavy commands run one after the other.",
       "Each weight has a memory budget (measured across the whole process tree). A command that goes over its",
       "budget is killed and the result says WRONG TIER: then run it again with the heavier weight.",
+      "When a command succeeds, the result also says which weight to use for it next time, from the memory it used: follow that advice when you run the same command again.",
     ].join(" "),
     input: {
       type: "object",

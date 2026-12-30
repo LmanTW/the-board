@@ -7,6 +7,12 @@ First public release.
 - The web board follows the browser's light or dark setting, live: the board's colors, the page behind it, the scrollbars and
   the sign-in form all switch when the setting does, without a reload. The light palette keeps every text color at 4.5:1 or
   more against its page.
+- When a queued command succeeds, its result says which weight to give it next time, from the memory it used: the lightest
+  weight whose budget holds its peak with the same half again of headroom the scheduler keeps ("Weight For Next Time"). A
+  heavy command that used little is told to be light, so it can run beside others; a light one that finished close to its
+  budget is told to be heavy; one that needs most of the heavy budget is told it is near the most the queue allows. A command
+  that failed, was killed or cancelled gets no advice, since it did not show what a whole run takes, and a command that
+  ended before the first measurement is told to keep its weight. The advice follows the RAM, because the budgets do.
 - The web board asks for less still. It loads the board in pieces (`sync`): it tells the server which version (a short hash) it
   holds of each piece and gets back only the pieces that changed, so a reload that changes nothing costs about 15 bytes
   instead of the 5.8 KB (32 KB uncompressed) the whole board came to. It loads only the pieces the open tab reads, plus

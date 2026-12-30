@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url"
 import { createJail, readJail, removeJail, sweepJails } from "./cgroup.js"
 import { fence, formatWake } from "./format.js"
 import { minReserveMb, pickNext } from "./schedule.js"
+import { adviseWeight, type Advice } from "./advice.js"
 import { bootId, freeMemoryMb, isAlive, lastCheck, readExit, readProc, readTail, sessionUsage, systemUsage, totalMemoryMb } from "./proc.js"
 
 export { fence, formatWake, freeMemoryMb, systemUsage }
@@ -103,6 +104,8 @@ export type JobResult = {
   peakMb: number
   budgetMb: number
   lost: boolean
+  /** The weight this command should be given next time, from what it used. Only for a command that succeeded. */
+  advice?: Advice
   restored: boolean
   waitedMs: number
   ranMs: number
@@ -758,12 +761,14 @@ export class CommandQueue {
       peakMb: Math.max(job.peakMb, hardKilled ? (job.hardMb ?? 0) : 0),
       budgetMb: this.budget(job.weight),
       lost,
+      advice: undefined,
       restored: job.restored,
       waitedMs: startedAt - job.queuedAt,
       ranMs: now - startedAt,
       logFile: job.logFile,
       tail: lastCheck(readTail(job.logFile)),
     }
+    result.advice = adviseWeight({ ...result, budgets: { light: this.budget("light"), heavy: this.budget("heavy") } })
     this.recent = [
       {
         id: job.id,

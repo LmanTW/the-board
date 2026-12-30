@@ -79,6 +79,16 @@ for both budgets). The kernel's limit for a job is its budget times `hardLimitFa
 `budgetPercent`, or a fixed size with `minFreeMb` or `budgetMb`, which wins over the percentage for that weight. All four
 merge with the defaults, so you can set one weight and keep the others.
 
+### Which weight a command should have
+
+When a command succeeds, its result ends with a "Weight For Next Time" section. The queue measures the memory of the command and
+everything it started once a second, and picks the lightest weight whose budget holds the peak with half again as headroom (the
+same margin the scheduler keeps for a running command). So a `heavy` command that peaked at 900 MB is told to run as `light`
+next time, a `light` one that peaked at 1.9 GB is told to run as `heavy`, and one that needs most of the heavy budget is told it
+is near the most the queue allows. The agent rules tell agents to follow it. A command that failed, timed out, was cancelled or
+killed gets no advice, because it did not show what a whole run takes. The peak is a once-a-second sample, so a very short spike
+can be missed: the advice keeps half again over the peak for that reason.
+
 ### A limit the kernel enforces
 
 The queue polls a job's memory once a second and kills it when it is over budget. A program that allocates a few GB in
