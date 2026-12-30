@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { activity, buildAgents, isActive, lastSeen, runningJobs } from "../src/agents.js"
+import { activity, buildAgents, isActive, lastSeen, runningJobs, turnEnded } from "../src/agents.js"
 import type { Entry } from "../src/store.js"
 import type { Task } from "../src/tasks.js"
 
@@ -129,5 +129,19 @@ describe("running commands make an agent active", () => {
       running: { ses_c: 1 },
     })
     expect(agents.map((a) => a.name)).toEqual(["Rune", "Alma", "Otis"])
+  })
+})
+
+describe("turnEnded", () => {
+  test("a session whose last turn ended is not running anything, a session in a turn is", () => {
+    expect(turnEnded({ busy: 100, idle: 200 })).toBe(true)
+    expect(turnEnded({ busy: 100, idle: 100 })).toBe(true)
+    expect(turnEnded({ busy: 300, idle: 200 })).toBe(false)
+    expect(turnEnded({ busy: 300 })).toBe(false)
+  })
+  test("a session that never ran a turn has none to end, and one OpenCode could not be asked about is unknown", () => {
+    expect(turnEnded({})).toBe(true)
+    expect(turnEnded({ idle: 5 })).toBe(true)
+    expect(turnEnded(undefined)).toBe(false)
   })
 })

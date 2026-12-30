@@ -17,7 +17,7 @@ import { QuestionStore, wakeText } from "./questions.js"
 import { TheBoard } from "./rpc.js"
 import { STATES } from "./states.js"
 import { BoardStore } from "./store.js"
-import { buildAgents, runningJobs, type SessionTimes } from "./agents.js"
+import { buildAgents, runningJobs, turnEnded, type SessionTimes } from "./agents.js"
 import { diffParts } from "./sync-server.js"
 import { splitSnapshot } from "./sync.js"
 import { TaskStore, deletionScope, normalizeTaskId, roadmapReminder, staleTasks } from "./tasks.js"
@@ -272,7 +272,12 @@ export default Plugin.define({
     }
 
     const detach = queue.attach(projectID, async (sessionID, message) => {
-      if (inToolCall(sessionID)) throw new Error("the session is still in a tool call")
+      if (inToolCall(sessionID)) {
+        // A tool call whose end event never came (the turn was interrupted, or the tool failed in a way that skipped the hook) would keep a
+        // session unreachable for ten minutes. OpenCode knows better: when it says the turn has ended, no tool is running.
+        const time = ((await ctx.session.get({ sessionID }).catch(() => undefined)) as { time?: SessionTimes } | undefined)?.time
+        if (!turnEnded(time) || tracker.clear(sessionID) === 0) throw new Error("the session is still in a tool call")
+      }
       const reminder = await reminders(sessionID).catch(() => ({ text: undefined, mark: () => {} }))
       await ctx.session.prompt({
         sessionID,

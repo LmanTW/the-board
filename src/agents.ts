@@ -46,6 +46,15 @@ export function lastSeen(agent: Pick<AgentInfo, "busy" | "running" | "lastActive
 
 const RANK: Record<TaskStatusID, number> = { working: 0, blocked: 1, in_review: 2, pending: 3, completed: 4 }
 
+/**
+ * True when OpenCode says the session's last turn has ended: it has never run one, or its last idle is not before its last busy.
+ * Nothing can be running in such a session, so a tool call the board still counts there is one whose end it never heard.
+ */
+export function turnEnded(time: SessionTimes | undefined): boolean {
+  if (!time) return false
+  return time.busy === undefined || (time.idle ?? 0) >= time.busy
+}
+
 export function activity(time: SessionTimes | undefined, now: number): { busy: boolean; lastActive: number | null } {
   if (!time) return { busy: false, lastActive: null }
   const started = time.busy !== undefined && time.busy > (time.idle ?? 0)

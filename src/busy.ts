@@ -27,6 +27,17 @@ export class ToolTracker {
     return found
   }
 
+  /** Forgets every call of a session. For a session that OpenCode says is idle: no tool can be running in it, whatever was never ended. */
+  clear(sessionID: string) {
+    let dropped = 0
+    for (const [id, call] of this.calls) {
+      if (call.sessionID !== sessionID) continue
+      this.calls.delete(id)
+      dropped++
+    }
+    return dropped
+  }
+
   get size() {
     return this.calls.size
   }

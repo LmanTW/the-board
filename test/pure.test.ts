@@ -114,6 +114,16 @@ describe("ToolTracker", () => {
     expect(t.busy("s")).toBe(false)
     expect(t.size).toBe(0)
   })
+  test("clear forgets one session's calls and no other's", () => {
+    const t = new ToolTracker()
+    t.begin("1", "s", "bash")
+    t.begin("2", "s", "edit")
+    t.begin("3", "other", "bash")
+    expect(t.clear("s")).toBe(2)
+    expect(t.busy("s")).toBe(false)
+    expect(t.busy("other")).toBe(true)
+    expect(t.clear("s")).toBe(0)
+  })
   test("abort drops the call", () => {
     const t = new ToolTracker()
     const c = new AbortController()
