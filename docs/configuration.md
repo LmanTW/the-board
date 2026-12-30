@@ -86,7 +86,12 @@ everything it started once a second, and picks the lightest weight whose budget 
 same margin the scheduler keeps for a running command). So a `heavy` command that peaked at 900 MB is told to run as `light`
 next time, a `light` one that peaked at 1.9 GB is told to run as `heavy`, and one that needs most of the heavy budget is told it
 is near the most the queue allows. The agent rules tell agents to follow it. A command that failed, timed out, was cancelled or
-killed gets no advice, because it did not show what a whole run takes. The peak is a once-a-second sample, so a very short spike
+killed gets no advice, because it did not show what a whole run takes.
+
+The queue remembers what each command taught, by command line, folder and project, for a month (at most 300 commands). When an
+agent queues a command again with a different weight than the one it learned, the answer of `run_queued` carries a note with the
+weight to use and why. A light command that was killed for going over its budget teaches `heavy`. The command is still queued
+with the weight the agent asked for: the note is advice. The peak is a once-a-second sample, so a very short spike
 can be missed: the advice keeps half again over the peak for that reason.
 
 ### A limit the kernel enforces

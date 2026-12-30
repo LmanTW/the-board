@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url"
 import { createJail, readJail, removeJail, sweepJails } from "./cgroup.js"
 import { fence, formatWake } from "./format.js"
 import { minReserveMb, pickNext } from "./schedule.js"
-import { adviseWeight, type Advice } from "./advice.js"
+import { adviseWeight, commandKey, learnFrom, type Advice, type Learned } from "./advice.js"
 import { bootId, freeMemoryMb, isAlive, lastCheck, readExit, readProc, readTail, sessionUsage, systemUsage, totalMemoryMb } from "./proc.js"
 
 export { fence, formatWake, freeMemoryMb, systemUsage }
@@ -185,6 +185,8 @@ type Undelivered = {
 type Reason = "timeout" | "cancel" | "output" | "budget"
 
 const RECENT_LIMIT = 50
+const LEARNED_KEEP_MS = 30 * 24 * 60 * 60 * 1000
+const LEARNED_MAX = 300
 const MAX_ATTEMPTS = 2
 const KILL_GRACE_MS = 5000
 const FLUSH_EVERY_MS = 15_000
@@ -253,6 +255,8 @@ export class CommandQueue {
   private jobs: Persisted[] = []
   private recent: Recent[] = []
   private undelivered: Undelivered[] = []
+  /** What earlier runs of a command taught about its weight, by command (see advice.ts). Kept for a month, at most 300. */
+  private learned = new Map<string, Learned>()
   private wakers = new Map<string, Wake>()
   private killed = new Map<string, Reason>()
   /** Since when each waiting job has been first in line without room, for the scheduler's fairness limit. */
@@ -384,6 +388,7 @@ export class CommandQueue {
       this.counter = state.counter ?? 0
       this.jobs = (state.jobs ?? []).map((job: Persisted) => ({ ...job, peakMb: job.peakMb ?? 0, restored: true }))
       this.recent = (state.recent ?? []).map((r: Recent) => ({ ...r, peakMb: r.peakMb ?? 0, overBudget: r.overBudget ?? false }))
+      this.learned = new Map(Array.isArray(state.learned) ? state.learned : [])
       if (!own) return
       const finished = new Map<string, number>((state.recent ?? []).map((r: Recent) => [r.id, r.finishedAt]))
       const saved: Undelivered[] = (state.undelivered ?? []).map((u: Undelivered) => ({ ...u, at: u.at ?? finished.get(u.id) ?? Date.now() }))
@@ -416,12 +421,27 @@ export class CommandQueue {
     } catch {}
   }
 
+  private learn(key: string, taught: Learned) {
+    this.learned.delete(key)
+    this.learned.set(key, taught)
+    const cutoff = Date.now() - LEARNED_KEEP_MS
+    for (const [other, item] of this.learned) if (item.at < cutoff) this.learned.delete(other)
+    while (this.learned.size > LEARNED_MAX) this.learned.delete(this.learned.keys().next().value!)
+  }
+
+  /** What an earlier run of this command (same project, folder and command line) says its weight should be. */
+  learnedWeight(projectID: string, command: string, cwd: string): Learned | undefined {
+    if (!this.owner) this.refresh()
+    const item = this.learned.get(commandKey(projectID, command, cwd))
+    return item && Date.now() - item.at < LEARNED_KEEP_MS ? item : undefined
+  }
+
   private save() {
     if (!this.owner) return
     const tmp = `${this.stateFile}.tmp`
     writeFileSync(
       tmp,
-      JSON.stringify({ boot: bootId(), counter: this.counter, jobs: this.jobs, recent: this.recent, undelivered: this.undelivered.filter((u) => !u.transient) }),
+      JSON.stringify({ boot: bootId(), counter: this.counter, jobs: this.jobs, recent: this.recent, learned: [...this.learned], undelivered: this.undelivered.filter((u) => !u.transient) }),
     )
     renameSync(tmp, this.stateFile)
   }
@@ -769,6 +789,8 @@ export class CommandQueue {
       tail: lastCheck(readTail(job.logFile)),
     }
     result.advice = adviseWeight({ ...result, budgets: { light: this.budget("light"), heavy: this.budget("heavy") } })
+    const taught = learnFrom(result, now)
+    if (taught) this.learn(commandKey(job.projectID, job.command, job.cwd), taught)
     this.recent = [
       {
         id: job.id,

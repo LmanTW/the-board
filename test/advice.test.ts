@@ -143,3 +143,68 @@ describe("in the queue", () => {
     }
   }, 30_000)
 })
+
+import { commandKey, learnFrom, weightNote, type Learned } from "../src/advice.ts"
+
+describe("learning what a command needs", () => {
+  const learned = (over: Partial<Learned> = {}): Learned => ({ weight: "light", peakMb: 900, at: 1, reason: "advice", ...over })
+  const ended = (over: Record<string, unknown> = {}) => ({ weight: "heavy" as const, overBudget: false, peakMb: 900, advice: adviseWeight(ok({ weight: "heavy", peakMb: 900 })), ...over })
+
+  test("the same command in the same folder of the same project has the same key, and any difference changes it", () => {
+    const key = commandKey("p", "bun test", "/work")
+    expect(commandKey("p", "bun test", "/work")).toBe(key)
+    expect(commandKey("p", "  bun test \n", "/work")).toBe(key)
+    for (const other of [commandKey("q", "bun test", "/work"), commandKey("p", "bun test -v", "/work"), commandKey("p", "bun test", "/other")]) expect(other).not.toBe(key)
+  })
+  test("a run that succeeded and was measured teaches the advised weight", () => {
+    expect(learnFrom(ended(), 5)).toEqual({ weight: "light", peakMb: 900, at: 5, reason: "advice" })
+  })
+  test("a light command that was killed for its memory teaches heavy", () => {
+    expect(learnFrom({ weight: "light", overBudget: true, peakMb: 3000 }, 5)).toEqual({ weight: "heavy", peakMb: 3000, at: 5, reason: "killed" })
+  })
+  test("nothing is learned from a failure, an unmeasured run, a killed heavy command or a watcher", () => {
+    expect(learnFrom({ weight: "light", overBudget: false, peakMb: 10 }, 5)).toBeUndefined()
+    expect(learnFrom(ended({ advice: adviseWeight(ok({ weight: "heavy", peakMb: 0 })) }), 5)).toBeUndefined()
+    expect(learnFrom({ weight: "heavy", overBudget: true, peakMb: 20000 }, 5)).toBeUndefined()
+    expect(learnFrom({ weight: "watch", overBudget: false, peakMb: 5, advice: undefined }, 5)).toBeUndefined()
+  })
+  test("the note is for a command queued with another weight than the one it needs, and says what to do", () => {
+    const note = weightNote("heavy", learned())!
+    expect(note).toContain('queued this as "heavy"')
+    expect(note).toContain("900 MB")
+    expect(note).toContain('queue it as "light"')
+    expect(weightNote("light", learned({ weight: "heavy", peakMb: 3000, reason: "killed" }))).toContain("killed for going over its budget")
+    expect(weightNote("light", learned({ weight: "heavy", peakMb: 1900 }))).toContain('queue it as "heavy"')
+  })
+  test("no note when the weights agree, for a watcher, or when nothing is known", () => {
+    expect(weightNote("light", learned())).toBeUndefined()
+    expect(weightNote("watch", learned())).toBeUndefined()
+    expect(weightNote("heavy", undefined)).toBeUndefined()
+  })
+})
+
+describe("the note in the queue", () => {
+  test("a command run once as heavy that needed little is told so when it is queued as heavy again, and not when it is queued as light", async () => {
+    const queue = new CommandQueue({ logDir: mkdtempSync(join(tmpdir(), "board-learn-")), minFreeMb: { light: 0, heavy: 0, watch: 0 }, batchMs: 50 })
+    const messages: string[] = []
+    queue.attach("p", async (_session, text) => void messages.push(text))
+    const input = { command: "sleep 1.4; echo small", wrapped: "sleep 1.4; echo small", description: "Small", weight: "heavy" as const, cwd: tmpdir(), sessionID: "ses_x", projectID: "p" }
+    try {
+      expect(queue.learnedWeight("p", input.command, input.cwd)).toBeUndefined()
+      const first = queue.runInBackground(input)
+      for (const start = Date.now(); !messages.some((m) => m.includes(first)); ) {
+        if (Date.now() - start > 20_000) throw new Error("timed out waiting")
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      }
+      const learned = queue.learnedWeight("p", input.command, input.cwd)
+      expect(learned).toMatchObject({ weight: "light", reason: "advice" })
+      expect(weightNote("heavy", learned)).toContain('queue it as "light"')
+      expect(weightNote("light", learned)).toBeUndefined()
+      // another folder or project is another command
+      expect(queue.learnedWeight("p", input.command, "/")).toBeUndefined()
+      expect(queue.learnedWeight("other", input.command, input.cwd)).toBeUndefined()
+    } finally {
+      queue.dispose()
+    }
+  }, 30_000)
+})

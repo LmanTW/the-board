@@ -7,6 +7,12 @@ First public release.
 - The web board follows the browser's light or dark setting, live: the board's colors, the page behind it, the scrollbars and
   the sign-in form all switch when the setting does, without a reload. The light palette keeps every text color at 4.5:1 or
   more against its page.
+- Agents are pushed to use the measured weight. The queue remembers what each command taught (the same command line in the same
+  folder of the same project, for a month, at most 300): the weight its last successful run advised, or "heavy" for a light
+  command that was killed over its memory budget. When an agent queues that command again with another weight, the answer of
+  `run_queued` says so at once ("you queued this as heavy, but an earlier run peaked at 900 MB ... queue it as light"), while the
+  agent is still choosing weights. The command is queued as asked; the note is only advice. The agent rules, the tool
+  description and the `weight` parameter now tell agents to choose the weight on purpose and to follow "Weight For Next Time".
 - When a queued command succeeds, its result says which weight to give it next time, from the memory it used: the lightest
   weight whose budget holds its peak with the same half again of headroom the scheduler keeps ("Weight For Next Time"). A
   heavy command that used little is told to be light, so it can run beside others; a light one that finished close to its

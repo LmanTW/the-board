@@ -1,3 +1,4 @@
+import { weightNote } from "../advice.js"
 import { loopScript, quote, type Weight } from "../queue.js"
 import { requireCapital, text, type Editor, type Services } from "./context.js"
 
@@ -26,7 +27,9 @@ export function registerQueueTools(editor: Editor, { ctx, queue, projectID, envF
       "Light commands run beside a heavy one and start ahead of a heavy one that is waiting for room, so a small command is never held up by a big one; two heavy commands run one after the other.",
       "Each weight has a memory budget (measured across the whole process tree). A command that goes over its",
       "budget is killed and the result says WRONG TIER: then run it again with the heavier weight.",
-      "When a command succeeds, the result also says which weight to use for it next time, from the memory it used: follow that advice when you run the same command again.",
+      "Choose the weight on purpose: a heavy command holds most of the machine's memory and makes the others wait, so do not queue as heavy what does not need it, and a light command that needs more is killed.",
+      'When a command succeeds, the result ends with "Weight For Next Time", measured from the memory it really used: the next time you queue that same command, use that weight, not the one you used before.',
+      "The queue remembers it, and when you queue a command it has run before with another weight than it advises, this tool's answer says so: take that note and use the weight it names.",
     ].join(" "),
     input: {
       type: "object",
@@ -36,7 +39,11 @@ export function registerQueueTools(editor: Editor, { ctx, queue, projectID, envF
           type: "string",
           description: "Short label shown on the board's queue: 2 to 5 words, at most 40 characters, on a single line that does not wrap. Must start with a capital letter.",
         },
-        weight: { enum: ["light", "heavy", "watch"] },
+        weight: {
+          enum: ["light", "heavy", "watch"],
+          description:
+            'The memory class. "light" for most commands, "heavy" for builds, full test runs and emulators, "watch" for watchers. When this exact command has run before, use the weight its result gave under "Weight For Next Time": it is measured, a guess is not.',
+        },
         workdir: { type: "string", description: "Directory to run in. Defaults to this session's directory." },
         timeoutSec: { type: "number", description: "Kill after this many seconds. Capped by the queue." },
         intervalSec: {
@@ -72,10 +79,13 @@ export function registerQueueTools(editor: Editor, { ctx, queue, projectID, envF
         projectID,
         timeoutSec: args.timeoutSec,
       }
+      // An earlier run of this exact command may have shown that it fits another weight. The agent hears it now, while it is still
+      // choosing weights for this command, rather than only in a result it may not read again.
+      const note = weightNote(args.weight, queue.learnedWeight(projectID, args.command, cwd))
       const id = queue.runInBackground(job)
       const long = args.description.length > 40 ? `\n(note: the description is ${args.description.length} characters; next time keep it to at most 40, 2 to 5 words.)` : ""
       return text(
-        `Queued as ${id}. The session is not blocked: keep working on anything that does not depend on it, then end your turn; the result arrives as a new message when it finishes. Do not run it again or poll for it. It keeps running until it exits or times out, so if something replaces it, cancel it with queue_cancel ${id}.` + long,
+        `Queued as ${id}. The session is not blocked: keep working on anything that does not depend on it, then end your turn; the result arrives as a new message when it finishes. Do not run it again or poll for it. It keeps running until it exits or times out, so if something replaces it, cancel it with queue_cancel ${id}.` + long + (note ? `\n${note}` : ""),
       )
     },
   })

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { PEAK_HEADROOM } from "./schedule.js"
 import type { Weight } from "./queue.js"
 
@@ -70,4 +71,43 @@ export function describeAdvice(advice: Advice | undefined, ran: Weight, ranBudge
   const kept = [`Resource use: ${use}, which is ${pct(advice.peakMb, advice.budgetMb)}% of the "${advice.weight}" budget (${advice.budgetMb} MB). Keep weight "${advice.weight}" for this command.`]
   if (advice.tight) kept.push(`That is close to the largest budget the queue allows. If it grows, split it up, reduce its parallelism, or ask the human to raise the budget.`)
   return kept
+}
+
+/** What the queue remembers of a command it has run: the weight it should have, and why. */
+export type Learned = {
+  weight: "light" | "heavy"
+  peakMb: number
+  at: number
+  /** "advice": a run that succeeded was measured. "killed": a run as a lighter weight was killed for going over its budget. */
+  reason: "advice" | "killed"
+}
+
+/** The same command in the same folder of the same project is the same command. */
+export const commandKey = (projectID: string, command: string, cwd: string) =>
+  createHash("sha1").update(`${projectID}\0${cwd}\0${command.trim()}`).digest("base64url").slice(0, 16)
+
+/** What a finished command teaches, or nothing. A killed light command teaches that it needs the heavy budget. */
+export function learnFrom(
+  result: { weight: Weight; overBudget: boolean; peakMb: number; advice?: Advice },
+  now: number,
+): Learned | undefined {
+  if (result.weight === "watch") return undefined
+  if (result.advice && !result.advice.unmeasured) return { weight: result.advice.weight, peakMb: result.advice.peakMb, at: now, reason: "advice" }
+  if (result.overBudget && result.weight === "light") return { weight: "heavy", peakMb: result.peakMb, at: now, reason: "killed" }
+  return undefined
+}
+
+/**
+ * A note for the agent that has just queued a command with `chosen`, when an earlier run of the same command says another weight
+ * fits. Nothing when they agree, for a watcher, or when nothing is known. It is only a note: the command is queued as chosen.
+ */
+export function weightNote(chosen: Weight, learned: Learned | undefined): string | undefined {
+  if (!learned || chosen === "watch" || chosen === learned.weight) return undefined
+  const ran = learned.reason === "killed"
+    ? `An earlier run of this exact command as "light" was killed for going over its budget (it used ${learned.peakMb} MB).`
+    : `An earlier run of this exact command peaked at ${learned.peakMb} MB.`
+  const why = learned.weight === "light"
+    ? `That fits the "light" budget with room to spare, and a light command can run beside others.`
+    : `That needs the "heavy" budget, so the command may be killed as "light".`
+  return `Note: you queued this as "${chosen}", but ${ran} ${why} Next time queue it as "${learned.weight}".`
 }
