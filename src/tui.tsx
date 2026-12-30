@@ -55,7 +55,11 @@ export default Plugin.define({
           slash: { name: "board" },
           palette: true,
           run: () => {
-            panelState.keepOpen = context.ui.panel.open("the-board")
+            const opened = context.ui.panel.open("the-board")
+            panelState.keepOpen = opened
+            // The board is a panel of a session, and OpenCode opens a panel in the current session only: on the home screen there is none,
+            // and the command used to do nothing at all, with no message.
+            if (!opened) context.ui.toast.show({ message: "The board opens inside a session. Open or start a session, then run /board again.", variant: "warning" })
           },
         },
       ],
