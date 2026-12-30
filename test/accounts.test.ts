@@ -141,9 +141,12 @@ describe("the file", () => {
     const { accounts, file } = store()
     add(accounts, "alma")
     if (process.platform === "win32") {
-      const rights = Bun.spawnSync(["icacls", file], { windowsHide: true }).stdout.toString().match(/\S+:(\(\w+\))+/g)
-      expect(rights).toHaveLength(1)
-      expect(rights![0]!.toLowerCase()).toEndWith(`${userInfo().username.toLowerCase()}:(f)`)
+      const listing = Bun.spawnSync(["icacls", file], { windowsHide: true }).stdout.toString()
+      const rights = listing.match(/\S+:(\(\w+\))+/g) ?? []
+      // Says which entries are there when it is not the owner alone: a count shows nothing of who else can read the file.
+      if (rights.length !== 1) throw new Error(`Expected the owner alone in the access list of ${file}, got ${rights.length} entries:\n${listing}`)
+      const me = Bun.spawnSync(["whoami"], { windowsHide: true }).stdout.toString().trim().toLowerCase()
+      expect(rights[0]!.toLowerCase()).toBe(`${me}:(f)`)
     } else expect(statSync(file).mode & 0o777).toBe(0o600)
     const again = new AccountStore({ file, env: {}, cli: false })
     expect(again.resolve("p", "github.com", "github")!.token).toBe("tok-alma")

@@ -124,6 +124,8 @@ export class AccountStore {
     writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 })
     chmodSync(tmp, 0o600)
     replaceFile(tmp, this.file)
+    // Whichever way the file got into place (a rename, or a write into the old one), it ends with the owner's access list alone.
+    if (WINDOWS) ownerOnly(this.file)
   }
 
   private fromEnv(host: string, kind: Kind): { id: string; token: string } | undefined {

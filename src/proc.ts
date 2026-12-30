@@ -123,8 +123,8 @@ export function replaceFile(tmp: string, file: string) {
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)
         continue
       }
-      // Last resort: write into the file that is there, which keeps its access list. A file made here would take the folder's, and the
-      // accounts file must not.
+      // Last resort: write into the file that is there, not a new one. It is not assumed to keep the file's access list: a caller that
+      // needs a particular one (the accounts file) sets it again afterwards.
       if (!existsSync(file)) throw error
       writeFileSync(file, readFileSync(tmp))
       return rmSync(tmp, { force: true })
