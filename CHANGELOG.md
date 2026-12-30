@@ -4,6 +4,9 @@
 
 First public release.
 
+- Fixed: the web board's colors did not match the TUI. They were OpenCode's default theme of an older version (white-grey text, orange
+  selection, #0a0a0a page). They now are the ones OpenCode v2.4 draws with, read off a truecolor capture of the TUI: white text, blue
+  selection and headings, the panel's #141414, and a dialog one step lighter. The light palette follows the theme's light values.
 - The web board follows the browser's light or dark setting, live: the board's colors, the page behind it, the scrollbars and
   the sign-in form all switch when the setting does, without a reload. The light palette keeps every text color at 4.5:1 or
   more against its page.

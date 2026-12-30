@@ -87,8 +87,8 @@ const fontCss = (v: (name: string) => string) =>
 
 /** The page's own colors, for the first frame and for what is not drawn in cells. The script sets `data-scheme` and the board's palette from the browser's setting. */
 export const PAGE_CSS =
-  `:root{--board-bg:#080808;--board-muted:#808080}@media (prefers-color-scheme:light){:root{--board-bg:#ffffff;--board-muted:#6b6b6b}}` +
-  `:root[data-scheme=dark]{--board-bg:#080808;--board-muted:#808080}:root[data-scheme=light]{--board-bg:#ffffff;--board-muted:#6b6b6b}` +
+  `:root{--board-bg:#141414;--board-muted:#808080}@media (prefers-color-scheme:light){:root{--board-bg:#f2f2f2;--board-muted:#6b6b6b}}` +
+  `:root[data-scheme=dark]{--board-bg:#141414;--board-muted:#808080}:root[data-scheme=light]{--board-bg:#f2f2f2;--board-muted:#6b6b6b}` +
   `html,body{background:var(--board-bg)}`
 
 const compress = promisify(gzip)

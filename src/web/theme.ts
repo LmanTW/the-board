@@ -10,15 +10,16 @@ const transparent = RGBA.fromInts(0, 0, 0, 0)
 
 /**
  * OpenCode's default theme ("opencode") as the installed OpenCode (v2.4.3) ships it, resolved by hand: the dark values are the
- * ones the real TUI draws with (checked against a truecolor capture of the board panel: text #ffffff, page #080808, panel
- * #141414, focused row #23344b). In that theme a selected board row only changes its text color and keeps a transparent
+ * ones the real TUI draws with (checked against a truecolor capture of the board panel: text #ffffff, panel #141414 on an
+ * OpenCode page of #080808, focused row #23344b). The board is that panel, so `background` is the panel's color, and the
+ * dialogs and toasts go one and two steps above it. In that theme a selected board row only changes its text color and keeps a transparent
  * background, and the plain "action" text is the base text color.
  */
 const dark: Palette = {
   text: { base: rgb("#ffffff"), muted: rgb("#808080") },
   selected: { text: rgb("#7699fe"), background: transparent },
-  background: rgb("#080808"),
-  raised: { base: rgb("#141414"), high: rgb("#202020") },
+  background: rgb("#141414"),
+  raised: { base: rgb("#202020"), high: rgb("#303030") },
   focused: { text: rgb("#ffffff"), background: rgb("#23344b") },
   action: rgb("#ffffff"),
   info: rgb("#7699fe"),
@@ -30,20 +31,20 @@ const dark: Palette = {
 }
 
 /**
- * The same roles on a light page. The page, the panels, the text and the border are the theme's own light values. Its light
+ * The same roles on a light page. The panel, the text and the border are the theme's own light values. Its light
  * accents (green #62ec62, blue #6c8ffe) are 1.8:1 and 3:1 on white, so the colored texts keep darker shades of the same hues
  * (at least 4.5:1, as the dark ones have).
  */
 const light: Palette = {
   text: { base: rgb("#101010"), muted: rgb("#6b6b6b") },
   selected: { text: rgb("#3b5fd6"), background: transparent },
-  background: rgb("#ffffff"),
-  raised: { base: rgb("#f2f2f2"), high: rgb("#eeeeee") },
+  background: rgb("#f2f2f2"),
+  raised: { base: rgb("#e6e6e6"), high: rgb("#d8d8d8") },
   focused: { text: rgb("#101010"), background: rgb("#d3ddf8") },
   action: rgb("#101010"),
   info: rgb("#3b5fd6"),
   success: rgb("#2f7d32"),
-  warning: rgb("#a16207"),
+  warning: rgb("#8f5706"),
   error: rgb("#c62828"),
   border: rgb("#b8b8b8"),
   scrollbar: { track: rgb("#e6e6e6"), thumb: rgb("#a0a0a0") },
